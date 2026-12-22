@@ -95,11 +95,11 @@ public class DeleteDirectoryInfoServiceImpl implements DeleteDirectoryInfoServic
             }
             return resp;
         }
-        if("root".equals(directory.getName()) || "root_parent".equals(directory.getName())){
+        if (directory.getParentId() == null) {
             switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "系统根目录不能删除"); break;
+                case LanguagesSelector.zh_CN: resp.put("error_message", "根目录不能删除"); break;
                 case LanguagesSelector.en_US:
-                default: resp.put("error_message", "Cannot delete the system root directory.");
+                default: resp.put("error_message", "Cannot delete the root directory.");
             }
             return resp;
         }
@@ -131,6 +131,7 @@ public class DeleteDirectoryInfoServiceImpl implements DeleteDirectoryInfoServic
                         new QueryWrapper<Directory>()
                                 .eq("id", id)
                                 .eq("user_id", userId)
+                                .isNotNull("parent_id")
                 );
             } catch (Exception e) {
                 switch (language) {

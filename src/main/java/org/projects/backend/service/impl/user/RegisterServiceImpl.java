@@ -1,248 +1,84 @@
 package org.projects.backend.service.impl.user;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.projects.backend.mapper.DirectoryMapper;
 import org.projects.backend.mapper.UserMapper;
 import org.projects.backend.pojo.Directory;
 import org.projects.backend.pojo.User;
 import org.projects.backend.service.user.RegisterService;
 import org.projects.backend.utils.LanguagesSelector;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.HashMap;
-import java.util.List;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 @Service
 public class RegisterServiceImpl implements RegisterService {
 
-    @Autowired
-    UserMapper userMapper;
+    private final UserMapper userMapper;
+    private final DirectoryMapper directoryMapper;
+    private final PasswordEncoder passwordEncoder;
+    private final TransactionTemplate transactions;
+    private final boolean registrationEnabled;
 
-    @Autowired
-    DirectoryMapper directoryMapper;
-
-//    注入密码加密类,实现密码的加密,此类不再任何新加类中,直接注入使用即可
-//    只是加密算法由SecurityConfig类给出,但不直接调用此类
-    @Autowired
-    private PasswordEncoder passwordEncoder;
-
-    @Override
-    public Map<String, String> registerAccount(String username, String password, String confirmedPassword, String language) {
-        Map<String, String> map = new HashMap<>();
-//        if (username == null || password == null || confirmedPassword == null) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "请输入用户名和密码。");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "Please enter a username and password.");
-//            }
-//            return map;
-//        }
-//
-//        username = username.trim();  // 删除首尾空白符
-//        if (username.isEmpty() || password.isEmpty() || confirmedPassword.isEmpty()) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "用户名和密码不能为空。");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "Username and password cannot be empty.");
-//            }
-//            return map;
-//        }
-//
-//        if (username.length() > 100) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "用户名长度不能超过100个字符。");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "Username cannot exceed 100 characters.");
-//            }
-//            return map;
-//        }
-//
-//        if (password.length() > 100 || confirmedPassword.length() > 100) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "密码长度不能超过100个字符。");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "Password cannot exceed 100 characters.");
-//            }
-//            return map;
-//        }
-//
-//        if (!password.equals(confirmedPassword)) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "两次输入的密码不一致。");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "The passwords do not match.");
-//            }
-//            return map;
-//        }
-//
-//        QueryWrapper<User> queryWrapper = new QueryWrapper<>();
-//        queryWrapper.eq("username", username);
-//        List<User> users;
-//        try {
-//            users = userMapper.selectList(queryWrapper);
-//        } catch (Exception e) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "数据库查询出错");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "Database query error.");
-//            }
-//            return map;
-//        }
-//        if (!users.isEmpty()) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "该用户名已存在。");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "This username already exists.");
-//            }
-//            return map;
-//        }
-//
-////        对密码加密
-//        String encodedPassword = passwordEncoder.encode(password);
-//        User user = new User(null, username, encodedPassword);  // 主键自增可仅传入空值
-//        int result_insert_user;
-//        try {
-//            result_insert_user = userMapper.insert(user);
-//        } catch (Exception e) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN:
-//                    map.put("error_message", "数据库用户插入出错");
-//                    break;
-//                case LanguagesSelector.en_US:
-//                default:
-//                    map.put("error_message", "Database user insert error.");
-//            }
-//            return map;
-//        }
-//        if (result_insert_user != 1) {
-//            switch (language) {
-//                case LanguagesSelector.zh_CN: map.put("error_message", "数据库用户插入返回值非1"); break;
-//                case LanguagesSelector.en_US:
-//                default: map.put("error_message", "Database user insert returned a non-1 value.");
-//            }
-//            return map;
-//        }
-//
-//        Directory directory = new Directory();
-//        directory.setName("root");
-//        directory.setUserId(user.getId());
-//        Directory rootParent;
-//        try {
-//            rootParent = directoryMapper.selectOne(new QueryWrapper<Directory>().eq("name", "root_parent"));
-//        } catch (Exception e) {
-//            boolean clean = cleanUserAfterError(user.getId());
-//            String resp_zh_CN, resp_en_US;
-//            if (clean) {
-//                resp_zh_CN = "数据库根父目录查询出错，已有用户表项已清理";
-//                resp_en_US = "Database root_parent query error, with existing user table entries cleared.";
-//            } else {
-//                resp_zh_CN = "数据库根父目录查询出错，但已有用户表项清理失败";
-//                resp_en_US = "Database root_parent query error, but clearing the existing user table entries failed.";
-//            }
-//            switch (language) {
-//                case LanguagesSelector.zh_CN: map.put("error_message", resp_zh_CN); break;
-//                case LanguagesSelector.en_US:
-//                default: map.put("error_message", resp_en_US);
-//            }
-//            return map;
-//        }
-//        if (rootParent == null) {
-//            boolean clean = cleanUserAfterError(user.getId());
-//            String resp_zh_CN, resp_en_US;
-//            if (clean) {
-//                resp_zh_CN = "数据库根父目录查询结果为空，已有用户表项已清理";
-//                resp_en_US = "Database root_parent query result is null, with existing user table entries cleared.";
-//            } else {
-//                resp_zh_CN = "数据库根父目录查询结果为空，但已有用户表项清理失败";
-//                resp_en_US = "Database root_parent query result is null, but clearing the existing user table entries failed.";
-//            }
-//            switch (language) {
-//                case LanguagesSelector.zh_CN: map.put("error_message", resp_zh_CN); break;
-//                case LanguagesSelector.en_US:
-//                default: map.put("error_message", resp_en_US);
-//            }
-//            return map;
-//        }
-//        directory.setParentId(rootParent.getId());
-//        int result_insert_directory;
-//        try {
-//            result_insert_directory = directoryMapper.insert(directory);
-//        } catch (Exception e) {
-//            boolean clean = cleanUserAfterError(user.getId());
-//            String resp_zh_CN, resp_en_US;
-//            if (clean) {
-//                resp_zh_CN = "数据库根目录插入出错，已有用户表项已清理";
-//                resp_en_US = "Database root directory insert error, with existing user table entries cleared.";
-//            } else {
-//                resp_zh_CN = "数据库根目录插入出错，但已有用户表项清理失败";
-//                resp_en_US = "Database root directory insert error, but clearing the existing user table entries failed.";
-//            }
-//            switch (language) {
-//                case LanguagesSelector.zh_CN: map.put("error_message", resp_zh_CN); break;
-//                case LanguagesSelector.en_US:
-//                default: map.put("error_message", resp_en_US);
-//            }
-//            return map;
-//        }
-//        if (result_insert_directory != 1) {
-//            boolean clean = cleanUserAfterError(user.getId());
-//            String resp_zh_CN, resp_en_US;
-//            if (clean) {
-//                resp_zh_CN = "数据库根目录插入返回值非1，已有用户表项已清理";
-//                resp_en_US = "Database root directory insert returned a non-1 value, with existing user table entries cleared.";
-//            } else {
-//                resp_zh_CN = "数据库根目录插入返回值非1，但已有用户表项清理失败";
-//                resp_en_US = "Database root directory insert returned a non-1 value, but clearing the existing user table entries failed.";
-//            }
-//            switch (language) {
-//                case LanguagesSelector.zh_CN: map.put("error_message", resp_zh_CN); break;
-//                case LanguagesSelector.en_US:
-//                default: map.put("error_message", resp_en_US);
-//            }
-//            return map;
-//        }
-//
-//        map.put("error_message", "success");
-
-        switch (language) {
-            case LanguagesSelector.zh_CN: map.put("error_message", "本站暂不开放注册！"); break;
-            case LanguagesSelector.en_US:
-            default: map.put("error_message", "Registration is temporarily closed.");
-        }
-        return map;
+    public RegisterServiceImpl(UserMapper userMapper, DirectoryMapper directoryMapper,
+                               PasswordEncoder passwordEncoder, TransactionTemplate transactions,
+                               @Value("${notes.registration.enabled:false}") boolean registrationEnabled) {
+        this.userMapper = userMapper;
+        this.directoryMapper = directoryMapper;
+        this.passwordEncoder = passwordEncoder;
+        this.transactions = transactions;
+        this.registrationEnabled = registrationEnabled;
     }
 
-    private boolean cleanUserAfterError(Integer userId) {
-        int delete;
-        try {
-            delete = userMapper.deleteById(userId);
-        } catch (Exception e) {
-            return false;
+    @Override
+    public Map<String, String> registerAccount(String username, String password,
+                                               String confirmedPassword, String language) {
+        boolean zh = LanguagesSelector.zh_CN.equals(language);
+        if (!registrationEnabled) {
+            return result(zh ? "本站暂不开放注册！" : "Registration is temporarily closed.");
         }
-        return delete == 1;
+        if (username == null || username.trim().isBlank() || password == null || password.isEmpty()
+                || confirmedPassword == null || confirmedPassword.isEmpty()) {
+            return result(zh ? "用户名和密码不能为空。" : "Username and password cannot be empty.");
+        }
+        if (username.trim().length() > 100) {
+            return result(zh ? "用户名长度不能超过100个字符。" : "Username cannot exceed 100 characters.");
+        }
+        if (!password.equals(confirmedPassword)) {
+            return result(zh ? "两次输入的密码不一致。" : "The passwords do not match.");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            return result(zh ? "密码的 UTF-8 长度不能超过 72 字节。" : "Password cannot exceed 72 UTF-8 bytes.");
+        }
+
+        User user = new User(null, username.trim(), passwordEncoder.encode(password));
+        try {
+            // 两次插入必须一起提交。异常离开事务后再转换为接口响应。
+            transactions.executeWithoutResult(status -> {
+                if (userMapper.insert(user) != 1 || user.getId() == null) {
+                    throw new IllegalStateException("Failed to create user");
+                }
+                Directory root = new Directory();
+                root.setName("root");
+                root.setUserId(user.getId());
+                root.setParentId(null);
+                if (directoryMapper.insert(root) != 1) {
+                    throw new IllegalStateException("Failed to create root directory");
+                }
+            });
+        } catch (DuplicateKeyException e) {
+            return result(zh ? "该用户名已存在。" : "This username already exists.");
+        } catch (RuntimeException e) {
+            return result(zh ? "注册失败，请稍后重试。" : "Registration failed. Please try again later.");
+        }
+        return result("success");
+    }
+
+    private static Map<String, String> result(String message) {
+        return Map.of("error_message", message);
     }
 }

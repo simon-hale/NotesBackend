@@ -39,7 +39,7 @@ public class GetDirectoryInfoServiceImpl implements GetDirectoryInfoService {
         QueryWrapper<File> queryWrapperFile = new QueryWrapper<>();
         try{
             queryWrapperRootDir.eq("user_id", userId);
-            queryWrapperRootDir.eq("name", "root");
+            queryWrapperRootDir.isNull("parent_id");
             directoryRoot = directoryMapper.selectOne(queryWrapperRootDir);
             if (directoryRoot == null) {
                 switch (language) {

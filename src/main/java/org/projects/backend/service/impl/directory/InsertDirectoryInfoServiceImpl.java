@@ -42,7 +42,7 @@ public class InsertDirectoryInfoServiceImpl implements InsertDirectoryInfoServic
             }
             return resp;
         }
-        if(name.equals("root") || name.equals("root_parent")){
+        if ("root".equalsIgnoreCase(name)) {
             switch (language) {
                 case LanguagesSelector.zh_CN: resp.put("error_message", "该目录名不被允许"); break;
                 case LanguagesSelector.en_US:

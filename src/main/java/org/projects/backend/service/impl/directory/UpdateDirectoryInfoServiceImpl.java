@@ -43,7 +43,7 @@ public class UpdateDirectoryInfoServiceImpl implements UpdateDirectoryInfoServic
             }
             return resp;
         }
-        if (name.equals("root") || name.equals("root_parent")) {
+        if ("root".equalsIgnoreCase(name)) {
             switch (language) {
                 case LanguagesSelector.zh_CN: resp.put("error_message", "该目录名不允许"); break;
                 case LanguagesSelector.en_US:
@@ -116,11 +116,11 @@ public class UpdateDirectoryInfoServiceImpl implements UpdateDirectoryInfoServic
             }
             return resp;
         }
-        if("root".equals(directory.getName()) || "root_parent".equals(directory.getName())){
+        if (directory.getParentId() == null) {
             switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "系统根目录不能修改"); break;
+                case LanguagesSelector.zh_CN: resp.put("error_message", "根目录不能修改"); break;
                 case LanguagesSelector.en_US:
-                default: resp.put("error_message", "Cannot modify the system root directory.");
+                default: resp.put("error_message", "Cannot modify the root directory.");
             }
             return resp;
         }
@@ -129,7 +129,7 @@ public class UpdateDirectoryInfoServiceImpl implements UpdateDirectoryInfoServic
             resp.put("error_message", "success");
             return resp;
         }
-        int parentId = directory.getParentId();
+        Integer parentId = directory.getParentId();
         Long countOld;
         Long countNew;
         try {
@@ -172,6 +172,7 @@ public class UpdateDirectoryInfoServiceImpl implements UpdateDirectoryInfoServic
                     new UpdateWrapper<Directory>()
                             .eq("id", id)
                             .eq("user_id", userId)
+                            .eq("parent_id", parentId)
                             .eq("name", oldName)
                             .set("name", name)
             );
@@ -207,6 +208,7 @@ public class UpdateDirectoryInfoServiceImpl implements UpdateDirectoryInfoServic
 
             if (currentDirectory != null
                     && Objects.equals(currentDirectory.getUserId(), userId)
+                    && Objects.equals(currentDirectory.getParentId(), parentId)
                     && Objects.equals(currentDirectory.getName(), name)) {
 
                 resp.put("error_message", "success");
