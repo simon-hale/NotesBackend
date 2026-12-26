@@ -8,6 +8,8 @@ import org.projects.backend.utils.SessionGuard;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+
 @Service
 @RequiredArgsConstructor
 public class UpdateFileInfoServiceImpl implements UpdateFileInfoService {
@@ -24,9 +26,9 @@ public class UpdateFileInfoServiceImpl implements UpdateFileInfoService {
             if (file.parent() != parent) throw Disk.missing();
             if (file.name().equals(name)) return Disk.ok();
             Disk.changed(db.update("""
-                    UPDATE `file` SET name=?,type=?,last_modified_time=NOW()
+                    UPDATE `file` SET name=?,type=?,last_modified_time=?
                     WHERE id=? AND parent_id=? AND user_id=?
-                    """, name, Disk.type(name), file.id(), parent, s.uid()));
+                    """, name, Disk.type(name), LocalDateTime.now().withNano(0), file.id(), parent, s.uid()));
             disk.invalidate(s.uid(), parent, file.name());
             disk.invalidate(s.uid(), parent, name);
             return Disk.ok();

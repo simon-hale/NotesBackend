@@ -1,47 +1,24 @@
-# For local runs. For production put application.properties next to the JAR.
+# Copy to application.properties. Keep credential placeholders for runtime.
 spring.application.name=notes
 server.address=127.0.0.1
 server.port=${SERVER_PORT}
+spring.datasource.url=jdbc:mysql://127.0.0.1:3306/notes?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&sslMode=REQUIRED
 spring.datasource.username=${DB_USERNAME}
 spring.datasource.password=${DB_PASSWORD}
-spring.datasource.url=jdbc:mysql://127.0.0.1:3306/your-db?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&sslMode=REQUIRED
 spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
-
-mybatis-plus.global-config.field-strategy=IGNORED
-notes.registration.enabled=${NOTES_REGISTRATION_ENABLED:false}
+notes.registration.enabled=false
 notes.cleanup.delay-ms=30000
 server.error.include-message=never
 server.error.include-stacktrace=never
 server.error.include-binding-errors=never
-
-# Backend RAM identity. Use a dedicated upload-only role for STS.
+app.cors.allowed-origins=${CORS_ALLOWED_ORIGINS}
+app.auth.cookie-secure=true
+app.auth.cookie-same-site=Strict
+jwt.key=${JWT_KEY}
 aliyun.access-key-id=${ALIYUN_ACCESS_KEY_ID}
 aliyun.access-key-secret=${ALIYUN_ACCESS_KEY_SECRET}
-
-# Upload RAM role ARN
-aliyun.role-arn=acs:ram::ACCOUNT_ID:role/notes-upload
-
-# STS region ID, e.g. cn-hangzhou
-aliyun.region-id=your-oss-region-id
-
-# OSS region includes the oss- prefix. Domain is the suffix, e.g. .aliyuncs.com.
-aliyun.oss.bucket=your-oss-bucket-name
-aliyun.oss.region=your-oss-region
-aliyun.oss.domain=your-oss-domain
-
-# Base64-encoded random JWT secret (at least 32 bytes before encoding).
-jwt.key=${JWT_KEY}
-
-# Browser authentication / CORS
-
-# Comma-separated exact frontend origins.
-# Do not use "*".
-app.cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:8080}
-
-# Production HTTPS: true.
-# Local HTTP development: false.
-app.auth.cookie-secure=${AUTH_COOKIE_SECURE:true}
-
-# Same-site frontend/backend: Strict.
-# Prefer same-origin /api/ so the SPA can read its CSRF cookie.
-app.auth.cookie-same-site=${AUTH_COOKIE_SAME_SITE:Strict}
+aliyun.role-arn=acs:ram::ACCOUNT_ID:role/your-upload-role
+aliyun.region-id=cn-shanghai
+aliyun.oss.bucket=your-bucket
+aliyun.oss.region=oss-cn-shanghai
+aliyun.oss.domain=.aliyuncs.com

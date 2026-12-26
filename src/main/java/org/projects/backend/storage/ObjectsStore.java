@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -61,7 +63,6 @@ public class ObjectsStore {
         var headers = new ResponseHeaderOverrides();
         String name = URLEncoder.encode(entry.name(), StandardCharsets.UTF_8).replace("+", "%20").replace("*", "%2A");
         headers.setContentDisposition("attachment; filename*=UTF-8''" + name);
-//        headers.setContentType("application/octet-stream");
         headers.setCacheControl("private, no-store");
         request.setResponseHeaders(headers);
         return client.generatePresignedUrl(request).toExternalForm();
@@ -77,8 +78,11 @@ public class ObjectsStore {
     }
 
     // A fresh, server-only target for every attempt. Never copy client-supplied response headers.
-    public void publish(String stage, String destination) {
+    public LocalDateTime publish(String stage, String destination) {
         ObjectMetadata source = regular(stage);
+        // Preserve the upload time even if registration was delayed or retried.
+        Date uploaded = source.getLastModified();
+        if (uploaded == null) throw new IllegalStateException("Missing OSS Last-Modified");
         long size = source.getContentLength();
         var meta = new ObjectMetadata();
         meta.setContentType("application/octet-stream");
@@ -95,6 +99,7 @@ public class ObjectsStore {
         }
         if (regular(destination).getContentLength() != size)
             throw new IllegalStateException("Incomplete copy");
+        return LocalDateTime.ofInstant(uploaded.toInstant(), ZoneId.systemDefault()).withNano(0);
     }
 
     private void copyParts(String stage, String destination, long size, List<String> match, ObjectMetadata meta) {

@@ -12,6 +12,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 
 import java.sql.Statement;
+import java.time.LocalDateTime;
 import java.util.Objects;
 
 @Service
@@ -45,8 +46,9 @@ public class InsertFileInfoServiceImpl implements InsertFileInfoService {
         if (candidate == null) return Disk.ok();
 
         // Network work is outside both transactions, including multipart copy.
+        LocalDateTime uploadedAt;
         try {
-            store.publish(stage, candidate.key());
+            uploadedAt = store.publish(stage, candidate.key());
         } catch (Disk.Rejected invalid) {
             throw invalid;
         } catch (RuntimeException ex) {
@@ -65,13 +67,14 @@ public class InsertFileInfoServiceImpl implements InsertFileInfoService {
             if (old == null) {
                 Disk.changed(db.update("""
                         INSERT INTO `file`(user_id,parent_id,name,string_of_path,type,object_key,creation_time,last_modified_time)
-                        VALUES (?,?,?,?,?,?,NOW(),NOW())
-                        """, uid, target.parent(), target.name(), path, Disk.type(target.name()), candidate.key()));
+                        VALUES (?,?,?,?,?,?,?,?)
+                        """, uid, target.parent(), target.name(), path, Disk.type(target.name()),
+                        candidate.key(), uploadedAt, uploadedAt));
             } else {
                 Disk.changed(db.update("""
-                        UPDATE `file` SET object_key=?,last_modified_time=NOW()
+                        UPDATE `file` SET object_key=?,last_modified_time=GREATEST(last_modified_time, ?)
                         WHERE id=? AND parent_id=? AND user_id=?
-                        """, candidate.key(), old.id(), target.parent(), uid));
+                        """, candidate.key(), uploadedAt, old.id(), target.parent(), uid));
                 disk.retire(old.key());
             }
             Disk.changed(db.update("""
