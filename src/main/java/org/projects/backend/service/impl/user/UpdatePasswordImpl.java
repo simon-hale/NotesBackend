@@ -1,119 +1,44 @@
 package org.projects.backend.service.impl.user;
 
 import com.alibaba.fastjson2.JSONObject;
-import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
-import org.projects.backend.mapper.UserMapper;
-import org.projects.backend.pojo.User;
+import lombok.RequiredArgsConstructor;
 import org.projects.backend.service.user.UpdatePassword;
+import org.projects.backend.storage.Disk;
 import org.projects.backend.utils.AccessTokenExtractor;
-import org.projects.backend.utils.LanguagesSelector;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.projects.backend.utils.SessionGuard;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import java.util.Objects;
+import java.nio.charset.StandardCharsets;
 
 @Service
+@RequiredArgsConstructor
 public class UpdatePasswordImpl implements UpdatePassword {
-    @Autowired
-    private UserMapper userMapper;
-
-    @Autowired
-    private PasswordEncoder passwordEncoder;
-
-    @Autowired
-    private AccessTokenExtractor accessTokenExtractor;
+    private final PasswordEncoder passwords;
+    private final AccessTokenExtractor identity;
+    private final SessionGuard guard;
+    private final JdbcTemplate db;
 
     @Override
-    public JSONObject updatePassword(String curPassword, String password, String confirmedPassword, String language) {
-        JSONObject resp = new JSONObject();
-        User user = accessTokenExtractor.getCurrentUser();
-        Integer userId = user.getId();
-
-        if (curPassword == null || curPassword.isEmpty()) {
-            switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "原密码不能为空"); break;
-                case LanguagesSelector.en_US:
-                default:
-                    resp.put("error_message", "Original password cannot be empty.");
-            }
-            return resp;
-        }
-
-        if(password == null || password.isEmpty() || (confirmedPassword == null || confirmedPassword.isEmpty())){
-            switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "新密码不能为空"); break;
-                case LanguagesSelector.en_US:
-                default: resp.put("error_message", "New password cannot be empty.");
-            }
-            return resp;
-        }
-
-        if (password.length() > 100 || confirmedPassword.length() > 100) {
-            switch (language) {
-                case LanguagesSelector.zh_CN:
-                    resp.put("error_message", "密码长度不能超过100个字符。");
-                    break;
-                case LanguagesSelector.en_US:
-                default:
-                    resp.put("error_message", "Password cannot exceed 100 characters.");
-            }
-            return resp;
-        }
-
-        if(!Objects.equals(password, confirmedPassword)){
-            switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "两次密码不一致"); break;
-                case LanguagesSelector.en_US:
-                default: resp.put("error_message", "The two passwords do not match.");
-            }
-            return resp;
-        }
-
-        if(!passwordEncoder.matches(curPassword, user.getPassword())){
-            switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "原密码不正确"); break;
-                case LanguagesSelector.en_US:
-                default: resp.put("error_message", "Incorrect original password.");
-            }
-            return resp;
-        }
-
-        if(passwordEncoder.matches(password, user.getPassword())) {
-            switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "新旧密码不能相同"); break;
-                case LanguagesSelector.en_US:
-                default: resp.put("error_message", "New password cannot be the same as old password.");
-            }
-            return resp;
-        }
-
-        String encodedPassword = passwordEncoder.encode(password);
-        UpdateWrapper<User> updateWrapper = new UpdateWrapper<>();
-        updateWrapper.eq("id", userId)
-                .eq("password", user.getPassword())
-                .set("password", encodedPassword)
-                .setSql("token_version = token_version + 1");
-        int result;
-        try {
-            result = userMapper.update(updateWrapper);
-        } catch (Exception e) {
-            switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "数据库更新出错"); break;
-                case LanguagesSelector.en_US:
-                default: resp.put("error_message", "Database update error.");
-            }
-            return resp;
-        }
-        if(result == 1){
-            resp.put("error_message", "success");
-        }else {
-            switch (language) {
-                case LanguagesSelector.zh_CN: resp.put("error_message", "数据库错误，请联系管理员"); break;
-                case LanguagesSelector.en_US:
-                default: resp.put("error_message", "Database error, please contact administrator.");
-            }
-        }
-        return resp;
+    public JSONObject updatePassword(String current, String password, String confirmation, String language) {
+        if (password == null || password.isEmpty() || password.getBytes(StandardCharsets.UTF_8).length > 72)
+            throw new Disk.Rejected("密码不能为空且不能超过 72 个 UTF-8 字节。", "Password must be 1–72 UTF-8 bytes.");
+        if (!password.equals(confirmation))
+            throw new Disk.Rejected("两次输入的密码不一致。", "The passwords do not match.");
+        String hash = identity.getCurrentUser().getPassword();
+        if (current == null || current.isEmpty() || current.getBytes(StandardCharsets.UTF_8).length > 72
+                || !passwords.matches(current, hash))
+            throw new Disk.Rejected("原密码不正确。", "Incorrect original password.");
+        if (passwords.matches(password, hash))
+            throw new Disk.Rejected("新旧密码不能相同。", "Choose a different password.");
+        String next = passwords.encode(password);
+        return guard.write(s -> {
+            Disk.changed(db.update("""
+                    UPDATE `user` SET password=?,token_version=token_version+1
+                    WHERE id=? AND token_version=? AND BINARY password=?
+                    """, next, s.uid(), s.version(), hash));
+            return Disk.ok();
+        });
     }
 }

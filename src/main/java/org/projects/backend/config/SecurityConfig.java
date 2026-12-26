@@ -1,9 +1,8 @@
 package org.projects.backend.config;
 
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.projects.backend.config.filter.JwtAuthenticationTokenFilter;
-import org.projects.backend.utils.AuthCookieUtil;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +17,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
-import org.springframework.util.StringUtils;
 
 @Configuration
 @EnableWebSecurity
@@ -70,102 +68,36 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS))
+                .logout(logout -> logout.disable())
+                .requestCache(cache -> cache.disable())
+                .exceptionHandling(e -> e.authenticationEntryPoint(
+                        (req, res, ex) -> JwtAuthenticationTokenFilter.reject(res)))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
-                                "/api/user/token/",
-                                "/api/user/login/",
-                                "/api/user/register/",
-                                "/api/user/csrf/")
-                        .permitAll()
-                        .requestMatchers(HttpMethod.OPTIONS)
-                        .permitAll()
-                        .anyRequest()
-                        .authenticated());
-
-        /*
-         * JWT 必须先于 CsrfFilter 验证。
-         *
-         * Cookie JWT 无效：
-         *      先返回 401
-         *
-         * Cookie JWT 有效：
-         *      再执行 CSRF 检查
-         *
-         * Bearer：
-         *      JWT 正常验证，但 CSRF matcher 会跳过。
-         */
-        http.addFilterBefore(
-                jwtAuthenticationTokenFilter,
-                CsrfFilter.class
-        );
-
+                        .requestMatchers(HttpMethod.POST, "/api/user/token/", "/api/user/login/",
+                                "/api/user/register/").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/user/csrf/").permitAll()
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers("/api/**").authenticated()
+                        .anyRequest().denyAll());
+        http.addFilterBefore(jwtAuthenticationTokenFilter, CsrfFilter.class);
         return http.build();
     }
 
-    private static boolean requiresCsrfProtection(
-            HttpServletRequest request) {
-
-        String method = request.getMethod();
-
-        if ("GET".equalsIgnoreCase(method)
-                || "HEAD".equalsIgnoreCase(method)
-                || "TRACE".equalsIgnoreCase(method)
-                || "OPTIONS".equalsIgnoreCase(method)) {
-            return false;
-        }
-
-        String path = request.getServletPath();
-
-        /* Native token login、registration 和只读 auto-login
-         * 不使用浏览器 Cookie CSRF。
-         */
-        if ("/api/user/token/".equals(path)
-                || "/api/user/register/".equals(path)
-                || "/api/user/auto-login/".equals(path)) {
-            return false;
-        }
-
-        /*
-         * Web Cookie 登录本身需要防止 Login CSRF。
-         */
-        if ("/api/user/login/".equals(path)) {
-            return true;
-        }
-
-        /*
-         * Android / 原生客户端显式发送 Bearer。
-         * 浏览器不会自动附加 Authorization Bearer，
-         * 因此不属于 Cookie CSRF 场景。
-         */
-        String authorization =
-                request.getHeader("Authorization");
-
-        if (StringUtils.hasText(authorization)
-                && authorization.startsWith("Bearer ")) {
-            return false;
-        }
-
-        return hasCookie(
-                request,
-                AuthCookieUtil.AUTH_COOKIE_NAME
-        );
+    // The security chain owns this filter. Do not also register a servlet filter.
+    @Bean
+    public FilterRegistrationBean<JwtAuthenticationTokenFilter> jwtRegistration() {
+        var registration = new FilterRegistrationBean<>(jwtAuthenticationTokenFilter);
+        registration.setEnabled(false);
+        return registration;
     }
 
-    private static boolean hasCookie(
-            HttpServletRequest request,
-            String cookieName) {
-
-        Cookie[] cookies = request.getCookies();
-
-        if (cookies == null) return false;
-
-        for (Cookie cookie : cookies) {
-            if (cookieName.equals(cookie.getName())) {
-                return true;
-            }
-        }
-
-        return false;
+    private static boolean requiresCsrfProtection(HttpServletRequest request) {
+        if (!CsrfFilter.DEFAULT_CSRF_MATCHER.matches(request)) return false;
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        // These calls do not modify an existing Cookie session. Browser login stays protected.
+        if ("/api/user/token/".equals(path) || "/api/user/register/".equals(path)
+                || "/api/user/auto-login/".equals(path)) return false;
+        return !Boolean.TRUE.equals(request.getAttribute(JwtAuthenticationTokenFilter.VERIFIED_BEARER));
     }
 
     @Bean

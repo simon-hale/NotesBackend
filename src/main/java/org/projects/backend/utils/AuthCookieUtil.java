@@ -33,13 +33,15 @@ public class AuthCookieUtil {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) return null;
 
+        String value = null;
         for (Cookie cookie : cookies) {
             if (AUTH_COOKIE_NAME.equals(cookie.getName())) {
-                return cookie.getValue();
+                if (value != null) throw new IllegalArgumentException();
+                value = cookie.getValue();
             }
         }
 
-        return null;
+        return value;
     }
 
     public void addAuthCookie(

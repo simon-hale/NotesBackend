@@ -3,6 +3,7 @@ package org.projects.backend.controller.user;
 import jakarta.servlet.http.HttpServletResponse;
 import org.projects.backend.service.user.LoginService;
 import org.projects.backend.utils.AuthCookieUtil;
+import org.projects.backend.utils.SessionGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -21,6 +22,9 @@ public class LoginController {
     @Autowired
     private AuthCookieUtil authCookieUtil;
 
+    @Autowired
+    private SessionGuard guard;
+
     /*
      * Android / Native API。
      *
@@ -28,7 +32,7 @@ public class LoginController {
      */
     @PostMapping("/api/user/token/")
     public Map<String, String> getToken(@RequestParam Map<String, String> map) {
-        return loginService.getToken(map.get("username"), map.get("password"));
+        return loginService.getToken(map.get("username"), map.get("password"), true);
     }
 
     @GetMapping("/api/user/csrf/")
@@ -52,7 +56,7 @@ public class LoginController {
         Map<String, String> result =
                 loginService.getToken(
                         map.get("username"),
-                        map.get("password")
+                        map.get("password"), false
                 );
 
         if (!"success".equals(
@@ -92,13 +96,14 @@ public class LoginController {
     }
 
     /*
-     * 只退出当前 Web 浏览器。
+     * 撤销当前 JWT，保留同账号其他设备。
      *
      * 不修改 tokenVersion，
      * 因此其他 Web / Android 设备不受影响。
      */
     @PostMapping("/api/user/logout/")
     public Map<String, String> logout(HttpServletResponse response) {
+        guard.logout();
         authCookieUtil.clearSessionCookies(response);
         Map<String, String> result = new HashMap<>();
         result.put("error_message", "success");

@@ -21,7 +21,7 @@ public class AccessTokenExtractor {
         Authentication authentication =
                 SecurityContextHolder.getContext().getAuthentication();
 
-        if (authentication == null
+        if (authentication == null || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof UserDetailsImpl loginUser)
                 || loginUser.getUser() == null) {
             throw new AuthenticationCredentialsNotFoundException(

@@ -5,6 +5,7 @@ import com.aliyuncs.IAcsClient;
 import com.aliyuncs.auth.sts.AssumeRoleRequest;
 import com.aliyuncs.auth.sts.AssumeRoleResponse;
 import com.aliyuncs.http.MethodType;
+import com.aliyuncs.http.ProtocolType;
 import com.aliyuncs.profile.DefaultProfile;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -34,13 +35,17 @@ public class STService {
         IAcsClient client = new DefaultAcsClient(profile);
 
         AssumeRoleRequest request = new AssumeRoleRequest();
+        request.setSysProtocol(ProtocolType.HTTPS);
         request.setSysMethod(MethodType.POST);
         request.setRoleArn(roleArn);
         request.setRoleSessionName("oss-upload-session");
         request.setPolicy(policyJson);
         request.setDurationSeconds(900L); // 15 分钟
 
-        AssumeRoleResponse response = client.getAcsResponse(request);
-        return response.getCredentials();
+        try {
+            return client.getAcsResponse(request).getCredentials();
+        } finally {
+            client.shutdown();
+        }
     }
 }

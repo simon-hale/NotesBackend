@@ -1,28 +1,35 @@
-spring.application.name=set-name
+# For local runs. For production put application.properties next to the JAR.
+spring.application.name=notes
+server.address=127.0.0.1
 server.port=${SERVER_PORT}
 spring.datasource.username=${DB_USERNAME}
 spring.datasource.password=${DB_PASSWORD}
-spring.datasource.url=jdbc:mysql://localhost:3306/your-db?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8
+spring.datasource.url=jdbc:mysql://127.0.0.1:3306/your-db?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&sslMode=REQUIRED
 spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
 
 mybatis-plus.global-config.field-strategy=IGNORED
+notes.registration.enabled=${NOTES_REGISTRATION_ENABLED:false}
+notes.cleanup.delay-ms=30000
+server.error.include-message=never
+server.error.include-stacktrace=never
+server.error.include-binding-errors=never
 
-# ?????? / RAM ?? AK???????
+# Backend RAM identity. Use a dedicated upload-only role for STS.
 aliyun.access-key-id=${ALIYUN_ACCESS_KEY_ID}
 aliyun.access-key-secret=${ALIYUN_ACCESS_KEY_SECRET}
 
-# STS ?? ARN
-aliyun.role-arn=xxx:xxx::xxxxxxxxxxx:xxxx/xxxxxx(your-ram-user)
+# Upload RAM role ARN
+aliyun.role-arn=acs:ram::ACCOUNT_ID:role/notes-upload
 
-# STS ?? Region??? OSS ? region?
+# STS region ID, e.g. cn-hangzhou
 aliyun.region-id=your-oss-region-id
 
-# OSS ????
+# OSS region includes the oss- prefix. Domain is the suffix, e.g. .aliyuncs.com.
 aliyun.oss.bucket=your-oss-bucket-name
 aliyun.oss.region=your-oss-region
 aliyun.oss.domain=your-oss-domain
 
-# JWT
+# Base64-encoded random JWT secret (at least 32 bytes before encoding).
 jwt.key=${JWT_KEY}
 
 # Browser authentication / CORS
@@ -36,5 +43,5 @@ app.cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:8080}
 app.auth.cookie-secure=${AUTH_COOKIE_SECURE:true}
 
 # Same-site frontend/backend: Strict.
-# Truly cross-site frontend/backend: None + Secure=true.
+# Prefer same-origin /api/ so the SPA can read its CSRF cookie.
 app.auth.cookie-same-site=${AUTH_COOKIE_SAME_SITE:Strict}

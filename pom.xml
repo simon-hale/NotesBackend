@@ -11,7 +11,7 @@
 	<groupId>org.projects</groupId>
 	<artifactId>backend</artifactId>
     <packaging>jar</packaging>
-	<version>0.6.0</version>
+	<version>0.7.0</version>
 	<name>backend</name>
 	<description>backend</description>
 	<url/>
@@ -166,6 +166,16 @@
 
 	<build>
 		<plugins>
+            <!-- Keep local developer settings out of the distributable JAR. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>application.properties</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
 			<plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
@@ -173,13 +183,6 @@
                 <configuration>
                     <mainClass>org.projects.backend.BackendApplication</mainClass>
                 </configuration>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>repackage</goal>
-                        </goals>
-                    </execution>
-                </executions>
 			</plugin>
 		</plugins>
 	</build>

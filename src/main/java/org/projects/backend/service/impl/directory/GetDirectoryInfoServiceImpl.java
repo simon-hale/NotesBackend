@@ -15,9 +15,10 @@ import org.springframework.stereotype.Service;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Objects;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@Transactional(readOnly = true)
 public class GetDirectoryInfoServiceImpl implements GetDirectoryInfoService {
 
     @Autowired
@@ -126,20 +127,13 @@ public class GetDirectoryInfoServiceImpl implements GetDirectoryInfoService {
         QueryWrapper<Directory> queryWrapperDirectory = new QueryWrapper<>();
         QueryWrapper<File> queryWrapperFile = new QueryWrapper<>();
         try {
-            directoryVerify = directoryMapper.selectById(parentId);
+            directoryVerify = directoryMapper.selectOne(new QueryWrapper<Directory>()
+                    .eq("id", parentId).eq("user_id", userId));
             if (directoryVerify == null) {
                 switch (language) {
                     case LanguagesSelector.zh_CN: resp.put("error_message", "目录不存在"); break;
                     case LanguagesSelector.en_US:
                     default: resp.put("error_message", "Directory does not exist.");
-                }
-                return resp;
-            }
-            if (!Objects.equals(userId, directoryVerify.getUserId())) {
-                switch (language) {
-                    case LanguagesSelector.zh_CN: resp.put("error_message", "未授权的操作"); break;
-                    case LanguagesSelector.en_US:
-                    default: resp.put("error_message", "Unauthorized operation.");
                 }
                 return resp;
             }
