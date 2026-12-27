@@ -88,7 +88,28 @@ public class Disk {
     }
 
     public Entry file(int uid, int id) {
-        var entry = files("id=?", uid, id).stream().findFirst().orElseThrow(Disk::missing);
+        return checked(files("id=? AND parent_id IS NOT NULL", uid, id), uid);
+    }
+
+    public Entry versioned(int uid, int id, String revision, boolean trashed) {
+        long expected;
+        try {
+            expected = Long.parseLong(revision);
+        } catch (NumberFormatException invalid) {
+            throw changedFile();
+        }
+        if (expected < 0 || !Long.toString(expected).equals(revision)) throw changedFile();
+        String state = trashed ? "IS NULL" : "IS NOT NULL";
+        return checked(files("id=? AND revision=? AND parent_id " + state,
+                uid, id, expected), uid);
+    }
+
+    private static Rejected changedFile() {
+        return new Rejected("文件已变更或不可用，请刷新后重试。", "File changed or unavailable. Refresh and try again.");
+    }
+
+    private Entry checked(List<Entry> rows, int uid) {
+        var entry = rows.stream().findFirst().orElseThrow(Disk::changedFile);
         if (!entry.key().startsWith("user/" + uid + "/") && !entry.key().startsWith("objects/" + uid + "/"))
             throw missing();
         return entry;

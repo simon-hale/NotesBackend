@@ -16,11 +16,10 @@ public class DeleteFileInfoServiceImpl implements DeleteFileInfoService {
     private final SessionGuard guard;
 
     @Override
-    public JSONObject deleteFileById(String id, String language) {
+    public JSONObject deleteFileById(String id, String revision) {
         return guard.write(s -> {
-            var file = disk.file(s.uid(), Disk.id(id));
-            Disk.changed(db.update("DELETE FROM `file` WHERE id=? AND user_id=?", file.id(), s.uid()));
-            disk.invalidate(s.uid(), file.parent(), file.name());
+            var file = disk.versioned(s.uid(), Disk.id(id), revision, true);
+            Disk.changed(db.update("DELETE FROM `file` WHERE id=? AND user_id=? AND parent_id IS NULL", file.id(), s.uid()));
             disk.retire(file.key());
             return Disk.ok();
         });

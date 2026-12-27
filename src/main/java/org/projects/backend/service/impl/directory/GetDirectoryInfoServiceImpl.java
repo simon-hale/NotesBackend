@@ -3,6 +3,7 @@ package org.projects.backend.service.impl.directory;
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.projects.backend.mapper.DirectoryMapper;
+import org.projects.backend.storage.DirectoryPaths;
 import org.projects.backend.mapper.FileMapper;
 import org.projects.backend.pojo.Directory;
 import org.projects.backend.pojo.File;
@@ -26,6 +27,9 @@ public class GetDirectoryInfoServiceImpl implements GetDirectoryInfoService {
 
     @Autowired
     private FileMapper fileMapper;
+
+    @Autowired
+    private DirectoryPaths paths;
 
     @Autowired
     private AccessTokenExtractor accessTokenExtractor;
@@ -68,6 +72,7 @@ public class GetDirectoryInfoServiceImpl implements GetDirectoryInfoService {
             for (File file : fileList) {
                 JSONObject item = new JSONObject();
                 item.put("id", file.getId());
+                item.put("revision", file.getRevision().toString());
                 item.put("name", file.getName());
                 item.put("creation_time", file.getCreationTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
                 item.put("last_modified_time", file.getLastModifiedTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
@@ -137,6 +142,7 @@ public class GetDirectoryInfoServiceImpl implements GetDirectoryInfoService {
                 }
                 return resp;
             }
+            resp.put("paths", paths.route(userId, parentId).segments());
             queryWrapperDirectory.eq("parent_id", parentId);
             queryWrapperDirectory.eq("user_id", userId);
             List<Directory> directoryList = directoryMapper.selectList(queryWrapperDirectory);
@@ -155,6 +161,7 @@ public class GetDirectoryInfoServiceImpl implements GetDirectoryInfoService {
             for (File file : fileList) {
                 JSONObject item = new JSONObject();
                 item.put("id", file.getId());
+                item.put("revision", file.getRevision().toString());
                 item.put("name", file.getName());
                 item.put("creation_time", file.getCreationTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
                 item.put("last_modified_time", file.getLastModifiedTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));

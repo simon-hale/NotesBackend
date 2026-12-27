@@ -72,7 +72,7 @@ public class InsertFileInfoServiceImpl implements InsertFileInfoService {
                         candidate.key(), uploadedAt, uploadedAt));
             } else {
                 Disk.changed(db.update("""
-                        UPDATE `file` SET object_key=?,last_modified_time=GREATEST(last_modified_time, ?)
+                        UPDATE `file` SET object_key=?,revision=revision+1,last_modified_time=GREATEST(last_modified_time, ?)
                         WHERE id=? AND parent_id=? AND user_id=?
                         """, candidate.key(), uploadedAt, old.id(), target.parent(), uid));
                 disk.retire(old.key());

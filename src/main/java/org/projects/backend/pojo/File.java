@@ -20,4 +20,5 @@ public class File {
     private Integer userId;
     private String type;
     private String stringOfPath;
+    private Long revision;
 }

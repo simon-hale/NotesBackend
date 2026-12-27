@@ -1,4 +1,5 @@
 -- MySQL 8.0.13+ / InnoDB. Run on an EMPTY database only.
+-- Existing installations must use the one-time migration, never re-import this schema.
 SET NAMES utf8mb4;
 
 CREATE TABLE `user` (
@@ -32,7 +33,11 @@ CREATE TABLE `file` (
   `name` varchar(100) NOT NULL,
   `creation_time` datetime NOT NULL,
   `last_modified_time` datetime NOT NULL,
-  `parent_id` int NOT NULL,
+  `parent_id` int DEFAULT NULL,
+  `revision` bigint NOT NULL DEFAULT 0,
+  `trashed_at` datetime(6) DEFAULT NULL,
+  `trash_path` json DEFAULT NULL,
+  KEY `ix_file_trash` (`user_id`,`trashed_at`,`id`),
   `user_id` int NOT NULL,
   `type` varchar(20) DEFAULT NULL,
   `string_of_path` varchar(1000) DEFAULT NULL,
