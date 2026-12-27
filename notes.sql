@@ -1,5 +1,4 @@
 -- MySQL 8.0.13+ / InnoDB. Run on an EMPTY database only.
--- Existing installations must use the one-time migration, never re-import this schema.
 SET NAMES utf8mb4;
 
 CREATE TABLE `user` (

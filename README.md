@@ -45,7 +45,6 @@ Set these seven variables in the environment of the process that starts the JAR.
 ### Database and storage
 
 - For a fresh, empty database, load [notes.sql](notes.sql).
-- To upgrade from 0.6.0, stop all writers and back up the database. Run [preflight.sql](db/preflight.sql). Once all four result sets are empty, run [upgrade-0.6.0.sql](db/upgrade-0.6.0.sql) **once**. Skip these scripts on an upgraded database.
 - The backend assumes an upload role for direct uploads to `stage/` and publishes files under `objects/`. Existing `user/` keys remain valid. Use `file.object_key` to locate files after a rename. Keep current files under `objects/` and `user/` out of lifecycle expiration rules.
 
 ## Build and deploy
