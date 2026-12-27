@@ -107,6 +107,19 @@ class DiskIntegrationTest {
         return db.queryForObject("SELECT "+field+" FROM `file` WHERE user_id=?",String.class,uid);
     }
 
+    // Each caller owns exactly one file. Read its current revision after rename or overwrite.
+    private void trashAndPurge(String id) throws Exception {
+        String active = field("revision");
+        denied(api(user,"file/delete","id",id));  // Legacy clients cannot bypass Trash.
+        denied(api(user,"file/delete","id",id,"revision",active));
+        ok(api(user,"file/trash","id",id,"revision",active));
+        String trashed = field("revision");
+        assertEquals(Long.parseLong(active) + 1, Long.parseLong(trashed));
+        denied(api(other,"file/delete","id",id,"revision",trashed));
+        denied(api(user,"file/delete","id",id,"revision",active));
+        ok(api(user,"file/delete","id",id,"revision",trashed));
+    }
+
     @Test void cookieLoginCsrfAndLogout() throws Exception {
         var csrf = mvc.perform(get("/api/user/csrf/")).andReturn().getResponse().getCookie("XSRF-TOKEN");
         assertNotNull(csrf);
@@ -156,7 +169,7 @@ class DiskIntegrationTest {
         ok(commit("note.md",stage));
         String id=field("id");
         denied(api(other,"file/url","id",id));
-        denied(api(other,"file/delete","id",id));
+        denied(api(other,"file/trash","id",id,"revision",field("revision")));
         denied(api(other,"file/modify/name","parentId",root,"fileId",id,"filenameNew","X"));
         verify(store,never()).download(any());
         ok(api(user,"file/url","id",id));
@@ -193,7 +206,7 @@ class DiskIntegrationTest {
         assertEquals(key,field("object_key"));
         assertEquals("txt",api(user,"file/url","id",id).getString("type"));
         verify(store).regular(key);
-        ok(api(user,"file/delete","id",id));
+        trashAndPurge(id);
         verify(store,never()).delete(key);
         cleanup.sweep();
         verify(store).delete(key);
@@ -223,7 +236,7 @@ class DiskIntegrationTest {
         assertEquals(id,field("id"));
         assertNotEquals(old,field("object_key"));
         String late=issue("x");
-        ok(api(user,"file/delete","id",id));
+        trashAndPurge(id);
         denied(commit("x",late));
         ok(commit("x",next));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM `file` WHERE user_id=?",Integer.class,uid));
@@ -334,7 +347,7 @@ class DiskIntegrationTest {
         String early=issue("photo.jpg");
         String later=issue("photo.jpg");
         ok(commit("photo.jpg",later));
-        ok(api(user,"file/delete","id",field("id")));
+        trashAndPurge(field("id"));
         denied(commit("photo.jpg",early));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM `file` WHERE user_id=?",Integer.class,uid));
     }
