@@ -1,66 +1,45 @@
-# Notes-Backend
+# Notes Backend
 
-This is the backend of my personal cloud storage project *Notes*, **a truly exquisite project**. 
+Spring Boot API for [Notes Web](https://github.com/simon-hale/NotesFrontend) and [Notes Android](https://github.com/simon-hale/NotesAndroid). MySQL stores accounts, directories and file metadata. A private Alibaba Cloud OSS bucket stores file contents.
 
-The project is already running on a server. 
+## Build and configure
 
-Backend architecture: Spring Boot + MySQL + Alibaba Cloud OSS, responsible for backend logic processing, file structure storage, and file storage respectively.
+Use JDK 21, the Maven Wrapper, MySQL 8.0.13+ with InnoDB and TLS, and an HTTPS reverse proxy. Run commands from the repository root.
 
-This website also supports online preview of PDF, Markdown, and Office files, which is of course implemented on the [Frontend](https://github.com/simon-hale/NotesFrontend "click to jump").
+1. On the first build, copy [application.properties.example](src/main/resources/application.properties.example) to `src/main/resources/application.properties`. Keep the existing local file across upgrades.
+2. Set the upload role ARN, bucket, STS region, OSS region and endpoint suffix. For Shanghai, use `cn-shanghai`, `oss-cn-shanghai` and `.aliyuncs.com`. Keep the credential placeholders intact. Registration defaults to disabled.
+3. Run `.\mvnw.cmd clean package` in PowerShell or `sh mvnw clean package` on Linux or macOS. Use the release JAR in `target/`. Check the project version in [pom.xml](pom.xml) before packaging.
 
-## Configuration
+Maven packages the ignored properties file in the JAR. Rebuild after editing it. Keep external overrides out of the deployment directory and its `config/` subdirectory unless deliberately configured.
 
-Build with JDK 21 and the Maven Wrapper. The server runs Java 21, MySQL 8.0.13+ with TLS and an HTTPS reverse proxy. Notes stores file contents in a private Alibaba Cloud OSS bucket.
-
-### Local build settings
-
-From the repository root, create the local file **once**. Keep your existing file when upgrading.
-
-```powershell
-if (-not (Test-Path src/main/resources/application.properties)) {
-    Copy-Item src/main/resources/application.properties.example src/main/resources/application.properties
-}
-```
-
-On Linux or macOS, use `cp -n src/main/resources/application.properties.example src/main/resources/application.properties`.
-
-- Commit `application.properties.example`. Git ignores `application.properties`, which Maven packages inside the JAR.
-- Set the upload role ARN, bucket and region in the local file. For Shanghai, use `cn-shanghai` for STS and `oss-cn-shanghai` for OSS. Keep `.aliyuncs.com` as the domain suffix.
-- Keep the environment variable placeholders intact. Credentials belong in the server environment. The default configuration binds to `127.0.0.1`, requires MySQL TLS and disables registration.
-
-### Runtime environment
-
-Set these seven variables in the environment of the process that starts the JAR. A normal build needs neither production credentials nor a local MySQL instance.
-
-| Variable | Value |
+| Runtime variable | Setting |
 | --- | --- |
-| `SERVER_PORT` | Backend port matching the reverse proxy upstream, e.g. `8080` |
-| `DB_USERNAME` | Dedicated application account for the `notes` database |
-| `DB_PASSWORD` | Password for that account |
-| `CORS_ALLOWED_ORIGINS` | Exact HTTPS origins, comma-separated, e.g. `https://notes.example.com`. Omit paths and trailing slashes. |
-| `JWT_KEY` | Base64-encoded random secret of at least 32 bytes before encoding. Keep it stable across deployments. |
-| `ALIYUN_ACCESS_KEY_ID` | Access key ID for the backend RAM identity |
-| `ALIYUN_ACCESS_KEY_SECRET` | Matching access key secret |
+| `SERVER_PORT` | Loopback port used by the reverse proxy |
+| `DB_USERNAME`, `DB_PASSWORD` | Dedicated application account for the `notes` database |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated HTTPS origins without paths or trailing slashes |
+| `JWT_KEY` | Stable Base64-encoded random secret of at least 32 bytes before encoding |
+| `ALIYUN_ACCESS_KEY_ID`, `ALIYUN_ACCESS_KEY_SECRET` | Backend RAM credentials |
 
-### Database and storage
+Load these variables in the process environment. Restart the service after changing them. Proxy `/api/` to the backend without stripping the prefix.
 
-- For a fresh, empty database, load [notes.sql](notes.sql).
-- The backend assumes an upload role for direct uploads to `stage/` and publishes files under `objects/`. Existing `user/` keys remain valid. Use `file.object_key` to locate files after a rename. Keep current files under `objects/` and `user/` out of lifecycle expiration rules.
+## Install or upgrade
 
-## Build and deploy
+| Database state | Action |
+| --- | --- |
+| Empty `notes` database | Load [notes.sql](notes.sql) once. |
+| Original 0.7.0 schema with `object_key` and no trash fields | Back up first, then apply [db/upgrade-0.7.0-trash.sql](db/upgrade-0.7.0-trash.sql) once as a database administrator. |
+| Trash schema already installed | Skip this migration. A partial schema needs investigation before continuing. |
 
-From the repository root on Windows, run the following in PowerShell.
+Check `SHOW CREATE TABLE notes.file` for nullable `parent_id`, columns `revision`, `trashed_at`, `trash_path`, and index `ix_file_trash`. Identify the schema by its structure even if the JAR name has stayed the same.
 
-```powershell
-.\mvnw.cmd clean package
-```
+1. Stage new artifacts separately. Let uploads finish, stop all backend writers and record the file count.
+2. On Ubuntu, run [backup-notes.sh](scripts/backup-notes.sh) with the current JAR, for example `bash scripts/backup-notes.sh ./backend-0.8.0.jar`. Keep its private output in `~/notes-backups/` and copy it off the server. Save the previous web build and signed APK. Protect OSS data separately.
+3. Apply only the required migration. Check the schema and file count. A first trash migration starts with zero trashed files. Stop on any error.
+4. Run `java -jar backend-<version>.jar` with the actual new filename. Check startup and database access. Deploy the matching web and Android builds. Test login, download, search, trash and restore.
+5. If validation fails, pause writes. Test the backup in an isolated database and reconcile OSS changes before rollback. A SQL dump cannot recover deleted OSS content.
 
-On Linux or macOS, run `sh mvnw clean package`. Upload `target/backend-0.7.0.jar` to the server. After stopping the previous instance, start the new JAR from the deployment directory with the runtime environment loaded.
+## Storage and deletion
 
-```bash
-java -jar backend-0.7.0.jar
-```
-
-Keep the deployment directory free of external `application.properties` overrides, including under `config/`, when using the packaged settings. Rebuild after changing a packaged setting. For a server environment change, reload the environment and restart the process.
-
-Serve the web client over HTTPS and proxy `/api/` to the loopback address without stripping the prefix. A GET request to `/api/user/csrf/` should return HTTP 200.
+- Uploads use temporary `stage/` keys. The backend publishes to `objects/` and still reads legacy `user/` keys. Preserve both permanent prefixes. Scope expiry of abandoned objects and multipart uploads to `stage/` with enough time for the seven-day upload window.
+- Trash keeps the object and frees the directory entry. Restore resolves the path, recreates missing folders and renames conflicting files. Trash, restore and permanent deletion require a file ID and revision.
+- Deleting an account removes the account, all its directories, active and trashed files, upload records and revoked sessions in a transaction. Registered objects enter `notes_gc` for asynchronous cleanup. Finish or cancel uploads on every device first.
