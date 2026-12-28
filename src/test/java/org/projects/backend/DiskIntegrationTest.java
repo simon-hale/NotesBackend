@@ -128,15 +128,83 @@ class DiskIntegrationTest {
         var login = mvc.perform(post("/api/user/login/").param("username",username).param("password","test-only")
                 .cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue())).andExpect(status().isOk())
                 .andReturn().getResponse();
-        assertFalse(JSON.parseObject(login.getContentAsByteArray()).containsKey("token"));
+        var result = JSON.parseObject(login.getContentAsByteArray());
+        assertFalse(result.containsKey("token"));
+        String tab = result.getString("sessionId");
+        assertTrue(tab.matches("[0-9a-f]{64}"));
         Cookie auth = login.getCookie("notes-auth");
         assertNotNull(auth);
         assertTrue(auth.isHttpOnly() && auth.getSecure());
-        mvc.perform(post("/api/directory/init/").cookie(auth,csrf)).andExpect(status().isForbidden());
-        mvc.perform(post("/api/user/logout/").cookie(auth,csrf).header("X-XSRF-TOKEN",csrf.getValue()))
+        var restored = mvc.perform(post("/api/user/auto-login/").cookie(auth))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertEquals(tab, JSON.parseObject(restored.getContentAsByteArray()).getString("sessionId"));
+        mvc.perform(post("/api/directory/init/").cookie(auth,csrf).header("X-Notes-Session",tab))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/user/logout/").cookie(auth,csrf).header("X-Notes-Session",tab)
+                .header("X-XSRF-TOKEN",csrf.getValue()))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/user/info/").cookie(auth)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/user/info/").cookie(auth).header("X-Notes-Session",tab))
+                .andExpect(status().isUnauthorized());
         ok(api(user,"user/auto-login"));
+    }
+
+    @Test void cookieChangeCannotContinueOldTab() throws Exception {
+        var csrf = mvc.perform(get("/api/user/csrf/")).andReturn().getResponse().getCookie("XSRF-TOKEN");
+        var a = new Cookie("notes-auth", jwt.issue(uid, 0, false));
+        var b = new Cookie("notes-auth", jwt.issue(jwt.verify(other, true).uid(), 0, false));
+        String first = tabId(a), second = tabId(b);
+        assertNotEquals(first, second);
+        for (String route : List.of("file/search", "file/trash", "file/restore", "file/delete",
+                "file/modify/name", "user/logout")) {
+            mvc.perform(post("/api/"+route+"/").cookie(b,csrf).header("X-XSRF-TOKEN",csrf.getValue())
+                    .header("X-Notes-Session", first).param("scope","trash"))
+                    .andExpect(status().isUnauthorized());
+        }
+        mvc.perform(post("/api/file/search/").cookie(b,csrf).param("scope","trash")
+                .header("X-XSRF-TOKEN",csrf.getValue())).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/file/search/").cookie(b,csrf).param("scope","trash")
+                .header("X-XSRF-TOKEN",csrf.getValue()).header("X-Notes-Session",second))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/file/search/").cookie(b,csrf).param("scope","trash")
+                .header("X-XSRF-TOKEN",csrf.getValue()).header("X-Notes-Session",second,first))
+                .andExpect(status().isUnauthorized());
+        assertNotEquals(first, tabId(new Cookie("notes-auth", jwt.issue(uid, 0, false))));
+    }
+
+    private String tabId(Cookie cookie) throws Exception {
+        var result = mvc.perform(post("/api/user/auto-login/").cookie(cookie))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        return JSON.parseObject(result.getContentAsByteArray()).getString("sessionId");
+    }
+
+    @Test void staleRenameAfterRestoreOrOverwriteIsRejected() throws Exception {
+        ok(commit("doc.md", issue("doc.md")));
+        String id = field("id");
+        denied(api(user,"file/modify/name","fileId",id,"parentId",root,"filenameNew","old.md"));
+        ok(api(user,"file/trash","id",id,"revision","0"));
+        ok(api(user,"file/restore","id",id,"revision","1"));
+        denied(rename(id,"old.md","0"));
+        assertEquals("doc.md", field("name"));
+        ok(commit("doc.md", issue("doc.md")));
+        denied(rename(id,"old.md","2"));
+        assertEquals("3",field("revision"));
+        ok(rename(id,"new.md","3"));
+        assertEquals("new.md",field("name"));
+        assertEquals("4",field("revision"));
+    }
+
+    private JSONObject rename(String id, String name, String revision) throws Exception {
+        return api(user,"file/modify/name","fileId",id,"parentId",root,
+                "filenameNew",name,"revision",revision);
+    }
+
+    @Test void concurrentRenamesOnlyOneWins() throws Exception {
+        ok(commit("doc.md",issue("doc.md")));
+        String id = field("id");
+        var pair = race(() -> rename(id,"first.md","0"), () -> rename(id,"second.md","0"));
+        assertEquals(1,pair.stream().filter(r -> "success".equals(r.get("error_message"))).count());
+        assertEquals(1,pair.stream().filter(r -> "rejected".equals(r.get("error_code"))).count());
+        assertEquals("1",field("revision"));
     }
 
     @Test void nativeAndPasswordRotation() throws Exception {
@@ -170,7 +238,7 @@ class DiskIntegrationTest {
         String id=field("id");
         denied(api(other,"file/url","id",id));
         denied(api(other,"file/trash","id",id,"revision",field("revision")));
-        denied(api(other,"file/modify/name","parentId",root,"fileId",id,"filenameNew","X"));
+        denied(api(other,"file/modify/name","parentId",root,"fileId",id,"filenameNew","X","revision",field("revision")));
         verify(store,never()).download(any());
         ok(api(user,"file/url","id",id));
     }
@@ -202,7 +270,7 @@ class DiskIntegrationTest {
             VALUES (?,?,?,?,?,?,NOW(),NOW())
             """,uid,root,"原名.md",path,"md",key);
         String id=field("id");
-        ok(api(user,"file/modify/name","fileId",id,"parentId",root,"filenameNew","新名.txt"));
+        ok(api(user,"file/modify/name","fileId",id,"parentId",root,"filenameNew","新名.txt","revision",field("revision")));
         assertEquals(key,field("object_key"));
         assertEquals("txt",api(user,"file/url","id",id).getString("type"));
         verify(store).regular(key);
@@ -221,7 +289,7 @@ class DiskIntegrationTest {
         ok(commit(name, name.equals("a.txt")?a:b));
         assertEquals(key,field("object_key"));
         String late=issue(name);
-        ok(api(user,"file/modify/name","fileId",id,"parentId",root,"filenameNew","renamed.txt"));
+        ok(api(user,"file/modify/name","fileId",id,"parentId",root,"filenameNew","renamed.txt","revision",field("revision")));
         denied(commit(name,late));
         assertEquals(key,field("object_key"));
         assertEquals("renamed.txt",field("name"));

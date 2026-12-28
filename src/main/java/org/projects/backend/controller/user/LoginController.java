@@ -1,5 +1,6 @@
 package org.projects.backend.controller.user;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.projects.backend.service.user.LoginService;
 import org.projects.backend.utils.AuthCookieUtil;
@@ -67,6 +68,7 @@ public class LoginController {
         }
 
         String token = result.remove("token");
+        result.put("sessionId", AuthCookieUtil.sessionTag(token));
 
         boolean rememberMe =
                 Boolean.parseBoolean(
@@ -91,8 +93,12 @@ public class LoginController {
     }
 
     @PostMapping("/api/user/auto-login/")
-    public Map<String, String> tryLogin() {
-        return loginService.autoLogin();
+    public Map<String, String> tryLogin(HttpServletRequest request) {
+        var result = loginService.autoLogin();
+        if (request.getHeader("Authorization") != null) return result;
+        var web = new HashMap<>(result);
+        web.put("sessionId", AuthCookieUtil.sessionTag(authCookieUtil.getAuthToken(request)));
+        return web;
     }
 
     /*

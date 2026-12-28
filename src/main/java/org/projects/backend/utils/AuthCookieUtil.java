@@ -9,7 +9,11 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.HexFormat;
 
 @Component
 public class AuthCookieUtil {
@@ -27,6 +31,16 @@ public class AuthCookieUtil {
         this.cookieSameSite = StringUtils.hasText(cookieSameSite)
                 ? cookieSameSite
                 : "Strict";
+    }
+
+    // A non-authorizing marker for one tab. Never accept it in place of the signed cookie.
+    public static String sessionTag(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
     }
 
     public String getAuthToken(HttpServletRequest request) {

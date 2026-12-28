@@ -61,6 +61,7 @@ public class CorsConfig {
                 "Authorization",
                 "Content-Type",
                 "X-XSRF-TOKEN",
+                "X-Notes-Session",
                 "X-Requested-With"
         ));
 

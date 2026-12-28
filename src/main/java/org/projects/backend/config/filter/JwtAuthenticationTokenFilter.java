@@ -50,7 +50,12 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter {
         try {
             if (bearer && (headers.size() != 1 || !headers.getFirst().startsWith("Bearer ")))
                 throw new IllegalArgumentException();
-            session = jwt.verify(bearer ? headers.getFirst().substring(7) : cookies.getAuthToken(request), bearer);
+            String token = bearer ? headers.getFirst().substring(7) : cookies.getAuthToken(request);
+            session = jwt.verify(token, bearer);
+            if (!bearer && !matchesTab(request, token)) {
+                reject(response);
+                return;
+            }
         } catch (JwtException | IllegalArgumentException ex) {
             reject(response);
             return;
@@ -67,6 +72,14 @@ public class JwtAuthenticationTokenFilter extends OncePerRequestFilter {
         SecurityContextHolder.getContext().setAuthentication(auth);
         if (bearer) request.setAttribute(VERIFIED_BEARER, Boolean.TRUE);
         chain.doFilter(request, response);
+    }
+
+    private static boolean matchesTab(HttpServletRequest request, String token) {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        if ("POST".equals(request.getMethod()) && "/api/user/auto-login/".equals(path)) return true;
+        var values = request.getHeaders("X-Notes-Session");
+        return values.hasMoreElements() && AuthCookieUtil.sessionTag(token).equals(values.nextElement())
+                && !values.hasMoreElements();
     }
 
     public static void reject(HttpServletResponse response) throws IOException {
