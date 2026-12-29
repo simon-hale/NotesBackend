@@ -19,7 +19,7 @@ public class UpdateDirectoryInfoServiceImpl implements UpdateDirectoryInfoServic
     @Override
     public JSONObject modifyDirectoryNameById(String raw, String input, String language) {
         int id = Disk.id(raw);
-        String name = Disk.name(input, true);
+        String name = Disk.newDirectoryName(input);
         return guard.write(s -> {
             var old = db.queryForList("SELECT name FROM directory WHERE user_id=? AND id=? AND parent_id IS NOT NULL",
                     String.class, s.uid(), id);

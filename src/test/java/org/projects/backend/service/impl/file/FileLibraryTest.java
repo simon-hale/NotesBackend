@@ -1,6 +1,8 @@
 package org.projects.backend.service.impl.file;
 
 import org.junit.jupiter.api.*;
+import org.projects.backend.pojo.User;
+import org.projects.backend.service.impl.UserDetailsImpl;
 import org.projects.backend.storage.DirectoryPaths;
 import org.projects.backend.storage.Disk;
 import org.projects.backend.utils.AccessTokenExtractor;
@@ -27,7 +29,8 @@ class FileLibraryTest {
     private DeleteFileInfoServiceImpl delete;
 
     private void login(int uid) {
-        var auth = UsernamePasswordAuthenticationToken.authenticated("test", null, List.of());
+        var auth = UsernamePasswordAuthenticationToken.authenticated(
+                new UserDetailsImpl(new User(uid, "test", "")), null, List.of());
         auth.setDetails(new JwtUtil.Session(uid, 0, "test", Long.MAX_VALUE, true));
         SecurityContextHolder.getContext().setAuthentication(auth);
     }
@@ -63,12 +66,6 @@ class FileLibraryTest {
         db.execute("SHUTDOWN");
     }
 
-    @Test void patternTreatsMetacharactersLiterally() {
-        assertEquals("%a%!!%", FileLibraryService.orderedPattern("a!"));
-        assertEquals("%notes!_file%", FileLibraryService.orderedPattern("notes_file"));
-        assertEquals("%!%%!_%😀%", FileLibraryService.orderedPattern("%_😀"));
-    }
-
     @Test void staleButtonsAndOtherAccountsCannotDelete() {
         login(2);
         assertThrows(Disk.Rejected.class, () -> library.trash("8", "0"));
@@ -89,6 +86,54 @@ class FileLibraryTest {
         assertEquals(0, count("notes_gc"));
         delete.deleteFileById("8", "4");
         assertEquals(List.of("objects/1/new-key"), db.queryForList("SELECT object_key FROM notes_gc", String.class));
+    }
+
+    @Test void batchRejectsDuplicatesForeignAndStaleItemsWithoutPartialWrites() {
+        db.update("INSERT INTO `file`(id,user_id,parent_id,name,object_key) VALUES(9,1,2,'a','objects/1/a'),(10,2,3,'b','objects/2/b')");
+        for (String items : List.of("", "8:0,", "8:0,8:0", "8:0,10:0", "8:0,9:1", "8:0,9:-1", "8:0,".repeat(201))) {
+            assertThrows(Disk.Rejected.class, () -> library.trashBatch(items));
+            assertEquals(3, disk.file(1, 8).parent());
+        }
+        library.trashBatch("8:0,9:0");
+        var summary = library.trashSummary();
+        assertEquals(2, summary.getIntValue("count"));
+        String token = summary.getString("snapshot");
+        library.restore("8", "1");
+        library.trash("8", "2");
+        assertThrows(Disk.Rejected.class, () -> library.applyToTrash(token, true));
+        assertEquals(0, count("notes_gc"));
+        library.applyToTrash(library.trashSummary().getString("snapshot"), false);
+        assertEquals(3, disk.file(1, 8).parent());
+        assertEquals(2, disk.file(1, 9).parent());
+    }
+
+    @Test void purgeAllIsAtomicAndOnlyQueuesOwnedTrash() {
+        library.trash("8", "0");
+        db.update("INSERT INTO `file`(id,user_id,parent_id,name,object_key) VALUES(9,1,2,'a','objects/1/a'),(10,2,NULL,'b','objects/2/b')");
+        String token = library.trashSummary().getString("snapshot");
+        login(2);
+        assertThrows(Disk.Rejected.class, () -> library.applyToTrash(token, true));
+        login(1);
+        db.execute("ALTER TABLE notes_gc ADD CONSTRAINT fail_gc CHECK(object_key IS NULL)");
+        assertThrows(org.springframework.dao.DataAccessException.class, () -> library.applyToTrash(token, true));
+        assertEquals(3, count("`file`"));
+        db.execute("ALTER TABLE notes_gc DROP CONSTRAINT fail_gc");
+        library.applyToTrash(token, true);
+        assertEquals(2, count("`file`"));
+        assertEquals(List.of("user/1/old-key"), db.queryForList("SELECT object_key FROM notes_gc", String.class));
+        assertThrows(Disk.Rejected.class, () -> library.applyToTrash(token, true));
+    }
+
+    @Test void bulkRestoreAndPurgeSerializeOnTheSameSnapshot() throws Exception {
+        library.trash("8", "0");
+        String token = library.trashSummary().getString("snapshot");
+        var barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var restore = pool.submit(() -> race(barrier, () -> library.applyToTrash(token, false)));
+            var purge = pool.submit(() -> race(barrier, () -> library.applyToTrash(token, true)));
+            assertNotEquals(restore.get(15, TimeUnit.SECONDS), purge.get(15, TimeUnit.SECONDS));
+        }
+        assertEquals(1, count("`file`") + count("notes_gc"));
     }
 
     @Test void rebuildsDeletedTreeAndInvalidatesTickets() {

@@ -6,6 +6,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
@@ -42,6 +44,14 @@ public class Disk {
                 || value.chars().anyMatch(c -> Character.isISOControl(c) || "/\\*?".indexOf(c) >= 0)
                 || directory && "root".equalsIgnoreCase(value))
             throw new Rejected("名称无效或超过 100 个字符。", "Invalid name or name longer than 100 characters.");
+        return value;
+    }
+
+    // Only new user input is subject to this reservation. Existing trash paths must still rebuild.
+    public static String newDirectoryName(String raw) {
+        String value = name(raw, true);
+        if ("root_parent".equals(value))
+            throw new Rejected("该目录名已保留。", "This folder name is reserved.");
         return value;
     }
 
@@ -92,6 +102,13 @@ public class Disk {
     }
 
     public Entry versioned(int uid, int id, String revision, boolean trashed) {
+        long expected = revisionNumber(revision);
+        String state = trashed ? "IS NULL" : "IS NOT NULL";
+        return checked(files("id=? AND revision=? AND parent_id " + state,
+                uid, id, expected), uid);
+    }
+
+    public static long revisionNumber(String revision) {
         long expected;
         try {
             expected = Long.parseLong(revision);
@@ -99,20 +116,22 @@ public class Disk {
             throw changedFile();
         }
         if (expected < 0 || !Long.toString(expected).equals(revision)) throw changedFile();
-        String state = trashed ? "IS NULL" : "IS NOT NULL";
-        return checked(files("id=? AND revision=? AND parent_id " + state,
-                uid, id, expected), uid);
+        return expected;
     }
 
-    private static Rejected changedFile() {
+    public static Rejected changedFile() {
         return new Rejected("文件已变更或不可用，请刷新后重试。", "File changed or unavailable. Refresh and try again.");
     }
 
     private Entry checked(List<Entry> rows, int uid) {
         var entry = rows.stream().findFirst().orElseThrow(Disk::changedFile);
-        if (!entry.key().startsWith("user/" + uid + "/") && !entry.key().startsWith("objects/" + uid + "/"))
-            throw missing();
+        checkKey(uid, entry.key());
         return entry;
+    }
+
+    public static void checkKey(int uid, String key) {
+        if (key == null || (!key.startsWith("user/" + uid + "/") && !key.startsWith("objects/" + uid + "/")))
+            throw missing();
     }
 
     public Entry named(int uid, int parent, String name) {
@@ -121,8 +140,18 @@ public class Disk {
 
     // Match MySQL's file-name collation, including on create/delete cycles with no row left.
     public void invalidate(int uid, int parent, String name) {
-        db.update("DELETE FROM notes_upload WHERE user_id=? AND parent_id=? AND filename=? AND done=0",
-                uid, parent, name);
+        invalidate(uid, parent, List.of(name));
+    }
+
+    public void invalidate(int uid, int parent, List<String> names) {
+        if (names.isEmpty()) return;
+        String slots = String.join(",", Collections.nCopies(names.size(), "?"));
+        var params = new ArrayList<Object>();
+        params.add(uid);
+        params.add(parent);
+        params.addAll(names);
+        db.update("DELETE FROM notes_upload WHERE user_id=? AND parent_id=? AND filename IN (" + slots + ") AND done=0",
+                params.toArray());
     }
 
     public void retire(String key) {

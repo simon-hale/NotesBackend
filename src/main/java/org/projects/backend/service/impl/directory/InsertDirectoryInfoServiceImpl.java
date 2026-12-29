@@ -18,7 +18,7 @@ public class InsertDirectoryInfoServiceImpl implements InsertDirectoryInfoServic
     @Override
     public JSONObject createDirectory(String raw, String parentId, String language) {
         int parent = Disk.id(parentId);
-        String name = Disk.name(raw, true);
+        String name = Disk.newDirectoryName(raw);
         return guard.write(s -> {
             String path = disk.path(s.uid(), parent);
             if (path.length() > 989)

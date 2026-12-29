@@ -2,7 +2,6 @@ package org.projects.backend.controller.file;
 
 import com.alibaba.fastjson2.JSONObject;
 import org.projects.backend.service.file.GetFileInfoService;
-import org.projects.backend.utils.LanguagesSelector;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -17,6 +16,6 @@ public class GetFileInfoController {
 
     @PostMapping("/api/file/url/")
     JSONObject getFileURL(@RequestParam Map<String, String> data) {
-        return getFileInfoService.getFileURL(data.get("id"), data.get("language") == null ? LanguagesSelector.en_US : data.get("language"));
+        return getFileInfoService.getFileURL(data.get("id"), data.get("revision"));
     }
 }

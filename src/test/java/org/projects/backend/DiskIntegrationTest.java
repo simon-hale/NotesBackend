@@ -156,6 +156,7 @@ class DiskIntegrationTest {
         String first = tabId(a), second = tabId(b);
         assertNotEquals(first, second);
         for (String route : List.of("file/search", "file/trash", "file/restore", "file/delete",
+                "file/trash-batch", "file/trash-summary", "file/restore-all", "file/delete-all",
                 "file/modify/name", "user/logout")) {
             mvc.perform(post("/api/"+route+"/").cookie(b,csrf).header("X-XSRF-TOKEN",csrf.getValue())
                     .header("X-Notes-Session", first).param("scope","trash"))
@@ -176,6 +177,151 @@ class DiskIntegrationTest {
         var result = mvc.perform(post("/api/user/auto-login/").cookie(cookie))
                 .andExpect(status().isOk()).andReturn().getResponse();
         return JSON.parseObject(result.getContentAsByteArray()).getString("sessionId");
+    }
+
+    @Test void mixedSearchAndBatchActionsProtectOwnersAndRevisions() throws Exception {
+        int id = db.queryForObject("""
+                SELECT GREATEST((SELECT MAX(id) FROM directory), COALESCE((SELECT MAX(id) FROM `file`),0))+1
+                """, Integer.class);
+        db.update("INSERT INTO directory(id,user_id,parent_id,name) VALUES(?,?,?,'报告')", id, uid, root);
+        db.update("""
+                INSERT INTO `file`(id,user_id,parent_id,name,creation_time,last_modified_time,object_key)
+                VALUES (?,?,?,'报告',NOW(),NOW(),?)
+                """, id, uid, id, "objects/" + uid + "/test");
+        var mixed = api(user,"file/search","scope","disk","q","报告");
+        ok(mixed);
+        var rows = mixed.getJSONArray("items");
+        assertEquals(2, rows.size());
+        assertTrue(rows.getJSONObject(0).getBooleanValue("directory"));
+        assertEquals("/", rows.getJSONObject(0).getString("path"));
+        assertFalse(rows.getJSONObject(1).getBooleanValue("directory"));
+        assertEquals("/报告", rows.getJSONObject(1).getString("path"));
+        var listing = api(user, "directory/id", "parent_id", Integer.toString(id));
+        ok(listing);
+        var listedFile = listing.getJSONArray("files").getJSONObject(0);
+        assertEquals("0", listedFile.getString("revision"));
+        assertEquals("报告", listedFile.getString("name"));
+        assertEquals(19, listedFile.getString("creation_time").length());
+        assertFalse(listedFile.containsKey("object_key"));
+        assertEquals(id, listing.getJSONArray("paths").getJSONObject(1).getIntValue("id"));
+        assertEquals(1, api(user,"file/search","scope","active","q","报告").getJSONArray("items").size());
+        assertTrue(api(other,"file/search","scope","disk","q","报告").getJSONArray("items").isEmpty());
+        assertTrue(api(user,"file/search","scope","disk","q","root").getJSONArray("items").isEmpty());
+        denied(api(user,"file/search","scope","disk","q","报告","cursor","invalid"));
+        denied(api(user,"file/url","id",""+id,"revision","1"));
+        verify(store, never()).regular(any());
+        denied(api(other,"file/trash-batch","items",id+":0"));
+        ok(api(user,"file/trash-batch","items",id+":0"));
+        assertEquals(1,api(user,"file/search","scope","trash","q","报告").getJSONArray("items").size());
+        var snapshot = api(user, "file/trash-summary").getString("snapshot");
+        denied(api(other,"file/delete-all","snapshot",snapshot));
+        ok(api(user,"file/restore-all","snapshot",snapshot));
+        denied(api(user,"file/delete-all","snapshot",snapshot));
+        ok(api(user,"file/url","id",""+id,"revision","2"));
+    }
+
+    @Test void groupedTrashIsConditionalAndPermanentDeletionQueuesExactKeys() throws Exception {
+        ok(commit("a.txt", issue("a.txt")));
+        ok(commit("b.txt", issue("b.txt")));
+        var ids = db.queryForList("SELECT id FROM `file` WHERE user_id=? ORDER BY id", Integer.class, uid);
+        var keys = db.queryForList("SELECT object_key FROM `file` WHERE user_id=?", String.class, uid);
+        String stage = issue("A.txt");
+        denied(api(user,"file/trash-batch","items",ids.getFirst()+":0,"+ids.getLast()+":1"));
+        assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM `file` WHERE user_id=? AND parent_id=?",Integer.class,uid,root));
+        ok(api(user,"file/trash-batch","items",ids.getFirst()+":0,"+ids.getLast()+":0"));
+        denied(commit("A.txt",stage));
+        var summary = api(user,"file/trash-summary");
+        assertEquals(2,summary.getIntValue("count"));
+        ok(api(user,"file/delete-all","snapshot",summary.getString("snapshot")));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM `file` WHERE user_id=?",Integer.class,uid));
+        for (var key : keys) {
+            assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM notes_gc WHERE object_key=?",Integer.class,key));
+            verify(store, never()).delete(key);
+        }
+    }
+
+    @Test void bulkEndpointsRequireCsrfAndRejectRevokedSessions() throws Exception {
+        ok(commit("locked.txt", issue("locked.txt")));
+        String id = field("id");
+        var auth = new Cookie("notes-auth", jwt.issue(uid, 0, false));
+        String tab = tabId(auth);
+        ok(api(user, "user/logout"));
+        for (String route : List.of("trash-batch", "trash-summary", "restore-all", "delete-all", "url", "search")) {
+            String endpoint = "/api/file/" + route + "/";
+            mvc.perform(post(endpoint).cookie(auth).header("X-Notes-Session", tab))
+                    .andExpect(status().isForbidden());
+            mvc.perform(post(endpoint).header("Authorization", "Bearer " + user))
+                    .andExpect(status().isUnauthorized());
+        }
+        assertEquals(root, field("parent_id"));
+        denied(api(other, "file/url", "id", id, "revision", "0"));
+        verify(store, never()).regular(any());
+    }
+
+    @Test void logoutDuringOssCheckCannotReceiveASignedUrl() throws Exception {
+        ok(commit("private.txt", issue("private.txt")));
+        String id = field("id");
+        var session = jwt.verify(user, true);
+        doAnswer(call -> {
+            db.update("INSERT INTO notes_revoked(user_id,jti,expires_ms) VALUES(?,?,?)",
+                    uid, session.jti(), session.expiresMs());
+            return null;
+        }).when(store).regular(anyString());
+        mvc.perform(post("/api/file/url/").header("Authorization", "Bearer " + user)
+                .param("id", id).param("revision", "0")).andExpect(status().isUnauthorized());
+        verify(store, never()).download(any());
+    }
+
+    @Test void concurrentOverlappingBatchesCommitOnlyOneWholeSelection() throws Exception {
+        for (String name : List.of("a.txt", "b.txt", "c.txt")) ok(commit(name, issue(name)));
+        var ids = db.queryForList("SELECT id FROM `file` WHERE user_id=? ORDER BY id", Integer.class, uid);
+        var pair = race(
+                () -> api(user, "file/trash-batch", "items", ids.get(0) + ":0," + ids.get(1) + ":0"),
+                () -> api(user, "file/trash-batch", "items", ids.get(1) + ":0," + ids.get(2) + ":0"));
+        boolean leftWon = "success".equals(pair.getFirst().getString("error_message"));
+        ok(leftWon ? pair.getFirst() : pair.getLast());
+        denied(leftWon ? pair.getLast() : pair.getFirst());
+        assertEquals(List.of(leftWon ? ids.getLast() : ids.getFirst()), db.queryForList(
+                "SELECT id FROM `file` WHERE user_id=? AND parent_id=? AND revision=0", Integer.class, uid, root));
+        assertEquals(2, api(user, "file/trash-summary").getIntValue("count"));
+    }
+
+    @Test void changedRevisionDuringOssCheckCannotReceiveASignedUrl() throws Exception {
+        ok(commit("before.txt", issue("before.txt")));
+        String id = field("id");
+        doAnswer(call -> {
+            db.update("UPDATE `file` SET revision=revision+1 WHERE user_id=? AND id=?",uid,id);
+            return null;
+        }).when(store).regular(anyString());
+        denied(api(user,"file/url","id",id,"revision","0"));
+        verify(store, never()).download(any());
+    }
+
+    @Test void pagesAndRestoresMoreThanOneBatchEvenWhenTrashTimestampsTie() throws Exception {
+        for (int i = 0; i < 205; i++) {
+            db.update("""
+                    INSERT INTO `file`(user_id,name,creation_time,last_modified_time,object_key,trashed_at,string_of_path,trash_path)
+                    VALUES (?,?,NOW(),NOW(),?,'2026-06-01 12:34:56.123456',?,JSON_OBJECT('original','/','names',JSON_ARRAY()))
+                    """, uid,"notes"+i+".pdf","objects/"+uid+"/"+i,root+"/");
+        }
+        for (String query : List.of("", "notes")) {
+            String cursor = "";
+            var seen = new java.util.HashSet<Integer>();
+            do {
+                var page = api(user,"file/search","scope","trash","q",query,"cursor",cursor);
+                ok(page);
+                for (var row : page.getList("items", JSONObject.class)) {
+                    assertTrue(seen.add(row.getIntValue("id")));
+                    assertFalse(row.getBooleanValue("directory"));
+                }
+                cursor = page.getString("next");
+            } while (!cursor.isEmpty());
+            assertEquals(205, seen.size());
+        }
+        var summary = api(user,"file/trash-summary");
+        assertEquals(205, summary.getIntValue("count"));
+        ok(api(user,"file/restore-all","snapshot",summary.getString("snapshot")));
+        assertEquals(205,db.queryForObject("SELECT COUNT(*) FROM `file` WHERE user_id=? AND parent_id=?",Integer.class,uid,root));
     }
 
     @Test void staleRenameAfterRestoreOrOverwriteIsRejected() throws Exception {
@@ -220,6 +366,27 @@ class DiskIntegrationTest {
 
     void unauthorized(String token) throws Exception {
         mvc.perform(get("/api/user/info/").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
+    }
+
+    @Test void reservedFolderNamesMatchBothClientsWithoutBlockingLegacyRestore() throws Exception {
+        ok(api(user, "directory/create", "parent_id", root, "name", "folder"));
+        String folder = db.queryForObject("SELECT id FROM directory WHERE user_id=? AND parent_id=?", String.class, uid, root);
+        for (var name : List.of(" ROOT ", " root_parent ")) {
+            denied(api(user, "directory/create", "parent_id", root, "name", name));
+            denied(api(user, "directory/modify/name", "id", folder, "name", name));
+        }
+        db.update("UPDATE directory SET name='root_parent' WHERE id=?", folder);
+        db.update("""
+                INSERT INTO `file`(user_id,parent_id,name,creation_time,last_modified_time,object_key)
+                VALUES (?,?,'old.pdf',NOW(),NOW(),?)
+                """, uid, folder, "objects/" + uid + "/old");
+        ok(api(user, "file/trash", "id", field("id"), "revision", "0"));
+        ok(api(user, "directory/delete", "id", folder));
+        var snapshot = api(user, "file/trash-summary").getString("snapshot");
+        denied(api(user, "file/delete-all", "snapshot", "invalid"));
+        ok(api(user, "file/restore-all", "snapshot", snapshot));
+        assertEquals("root_parent", db.queryForObject("SELECT name FROM directory WHERE id=? AND user_id=?",
+                String.class, field("parent_id"), uid));
     }
 
     @Test void ownersPathsAndRoots() throws Exception {

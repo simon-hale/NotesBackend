@@ -32,12 +32,24 @@ Run `java -jar backend-<version>.jar` with the actual filename. All instances sh
 
 ## Storage and deletion
 
+- Deploy the backend before Web and Android. Version 0.9.0 uses the existing schema, OSS policy and environment variables. No migration or search daemon is required.
+- `POST /api/file/trash-batch/` accepts the form field `items` with 1–200 distinct `id:revision` pairs separated by commas. Both clients split larger selections into sequential requests. Each request commits or rolls back as a unit under the existing account lock.
+- Before a whole-Trash operation, request `/api/file/trash-summary/` and show its count. Send the returned `snapshot` to `/api/file/restore-all/` or `/api/file/delete-all/`. The server rechecks all IDs and revisions, including unseen pages. Any membership change requires a fresh confirmation. Permanent deletion queues exact keys for cleanup in the same transaction.
+- Downloads continue to use `/api/file/url/`. Clients can include `revision` to pin the file they selected. Each server instance limits concurrent download metadata checks to eight. The server checks ownership and state again before issuing each short-lived URL.
 - Reserve `stage/<uid>/`, `objects/<uid>/` and `user/<uid>/` for a single database. Keep user IDs unique across deployments and restores.
 - Trash keeps the object and frees the directory entry. Restore resolves the path, recreates missing folders and renames conflicting files. Trash, restore and permanent deletion require a file ID and revision.
 - Account deletion removes the account, directories, active and trashed files, upload records and revoked sessions in one transaction. The same transaction queues exact object keys and two `@account-uploads/<uid>` tasks in `notes_gc`. A successful response confirms the database commit. OSS cleanup runs asynchronously.
 - The worker aborts unfinished multipart uploads under all three account prefixes. It deletes only generated, unreferenced temporary objects under `stage/<uid>/` by listing. Permanent objects are deleted by their recorded keys. The first scan is due immediately and the second after 30 minutes to cover outstanding 15-minute STS grants. Each scan repeats until empty. Failures retry after the five-minute lease.
 
-### OSS cleanup permissions and lifecycle
+## Search
+
+`POST /api/file/search/` accepts `scope=disk` for live files and non-root folders. The legacy `active` scope still returns files alone. `trash` returns deleted files only. Pass the opaque `next` value as `cursor` with the same scope and query. Use the pair of `directory` and `id` as each result's identity.
+
+Names use Unicode NFKC normalization and locale-independent lowercasing. Exact matches, prefixes and substrings rank first. Space-separated terms may appear in any order. Ordered subsequences support abbreviations. Word matching uses bounded optimal string alignment distance, allowing one edit from five characters and two from nine. Queries of three to eight Han characters allow one edit inside a longer name. Numbers alone get no spelling correction.
+
+Each nonempty search streams names for one account and scope using [Connector/J row streaming](https://dev.mysql.com/doc/connector-j/en/connector-j-reference-implementation-notes.html). A bounded heap keeps 24 results and one lookahead. The server fetches paths and file details for that page only. Each additional page rescans the scoped names. Unfiltered Trash pages directly in SQL and can use the existing date and ID index.
+
+## OSS cleanup permissions and lifecycle
 
 Check the [RAM permissions](https://help.aliyun.com/zh/oss/user-guide/authorization-syntax-and-elements) of the backend identity that uses `ALIYUN_ACCESS_KEY_ID`. Add only missing grants to its existing policy. Keep each client STS session scoped to its single temporary object.
 
