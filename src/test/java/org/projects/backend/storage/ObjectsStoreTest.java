@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -26,6 +27,7 @@ class ObjectsStoreTest {
     private volatile String kind = "Normal";
     private final List<String> copies = new CopyOnWriteArrayList<>();
     private final List<String> ranges = new CopyOnWriteArrayList<>();
+    private final List<URI> deletions = new CopyOnWriteArrayList<>();
     private volatile String directive;
     private volatile String noOverwrite;
     private volatile String contentType;
@@ -65,10 +67,29 @@ class ObjectsStoreTest {
                 return;
             }
             exchange.getRequestBody().readAllBytes();
+            if ("DELETE".equals(exchange.getRequestMethod())) {
+                deletions.add(exchange.getRequestURI());
+                exchange.sendResponseHeaders(204, -1);
+                return;
+            }
             String body;
             if (query.contains("uploads") || request.containsKey("x-oss-copy-source") && !query.contains("partNumber"))
                 contentType = request.getFirst("Content-Type");
-            if (query.contains("uploads")) {
+            if ("GET".equals(exchange.getRequestMethod()) && query.contains("uploads")) {
+                String upload = query.contains("prefix=user/1/") ? """
+                        <Upload><Key>user/1/笔记 +.txt</Key><UploadId>pending</UploadId>
+                        <Initiated>2026-04-01T00:00:00.000Z</Initiated></Upload>
+                        """ : "";
+                body = "<ListMultipartUploadsResult><Bucket>test-bucket</Bucket><MaxUploads>32</MaxUploads>"
+                        + "<IsTruncated>false</IsTruncated>" + upload + "</ListMultipartUploadsResult>";
+            } else if ("GET".equals(exchange.getRequestMethod()) && query.contains("prefix=stage/1/")) {
+                body = """
+                        <ListBucketResult><Name>test-bucket</Name><MaxKeys>32</MaxKeys><IsTruncated>false</IsTruncated>
+                        <Contents><Key>stage/1/0123456789abcdef0123456789abcdef</Key><Size>42</Size><ETag>"A123"</ETag>
+                        <LastModified>2026-04-01T00:00:00.000Z</LastModified><Owner><ID>test</ID></Owner></Contents>
+                        </ListBucketResult>
+                        """;
+            } else if (query.contains("uploads")) {
                 body = "<InitiateMultipartUploadResult><Bucket>test-bucket</Bucket><Key>objects/1/t</Key>"
                         + "<UploadId>unit</UploadId></InitiateMultipartUploadResult>";
             } else if (request.containsKey("x-oss-copy-source")) {
@@ -89,6 +110,18 @@ class ObjectsStoreTest {
             exchange.sendResponseHeaders(200,bytes.length);
             exchange.getResponseBody().write(bytes);
         }
+    }
+
+    @Test void cleanupUsesUploadIdForPartsAndExactKeyForStagedObjects() {
+        assertFalse(store.abortDeletedUploads(1));
+        String key = "stage/1/0123456789abcdef0123456789abcdef";
+        assertEquals(List.of(key), store.listStagePage(1));
+        store.delete(key);
+        assertEquals(2, deletions.size());
+        assertTrue(deletions.getFirst().getPath().endsWith("/user/1/笔记 +.txt"));
+        assertEquals("uploadId=pending", deletions.getFirst().getQuery());
+        assertTrue(deletions.getLast().getPath().endsWith("/" + key));
+        assertNull(deletions.getLast().getQuery());
     }
 
     @Test void smallAndEmptyObjects() {

@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSONObject;
 import lombok.RequiredArgsConstructor;
 import org.projects.backend.service.user.DeleteAccount;
 import org.projects.backend.storage.Disk;
+import org.projects.backend.storage.ObjectCleanup;
 import org.projects.backend.utils.AccessTokenExtractor;
 import org.projects.backend.utils.SessionGuard;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +30,7 @@ public class DeleteAccountImpl implements DeleteAccount {
         return guard.write(s -> {
             int uid = s.uid();
             db.update("INSERT INTO notes_gc(object_key,due_at) SELECT object_key,NOW(6) FROM `file` WHERE user_id=?", uid);
+            ObjectCleanup.enqueueDeletedUploads(db, uid);
             db.update("DELETE FROM notes_upload WHERE user_id=?", uid);
             db.update("DELETE FROM `file` WHERE user_id=?", uid);
             // Delete leaves first. No recursive FK cascade, even for trees deeper than 15.

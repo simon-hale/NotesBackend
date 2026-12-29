@@ -19,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -107,10 +108,10 @@ class DiskIntegrationTest {
         return db.queryForObject("SELECT "+field+" FROM `file` WHERE user_id=?",String.class,uid);
     }
 
-    // Each caller owns exactly one file. Read its current revision after rename or overwrite.
+    // Read the current revision after a rename or overwrite.
     private void trashAndPurge(String id) throws Exception {
         String active = field("revision");
-        denied(api(user,"file/delete","id",id));  // Legacy clients cannot bypass Trash.
+        denied(api(user,"file/delete","id",id));
         denied(api(user,"file/delete","id",id,"revision",active));
         ok(api(user,"file/trash","id",id,"revision",active));
         String trashed = field("revision");
@@ -344,23 +345,79 @@ class DiskIntegrationTest {
     }
 
     @Test void accountRemovalAndDurableCleanup() throws Exception {
+        ok(commit("discarded",issue("discarded")));
+        String trashed=field("object_key");
+        ok(api(user,"file/trash","id",field("id"),"revision",field("revision")));
         ok(commit("sample",issue("sample")));
-        String key=field("object_key");
+        String key=db.queryForObject("SELECT object_key FROM `file` WHERE user_id=? AND parent_id IS NOT NULL",
+                String.class,uid);
         String parent=root;
         for (int i=0;i<18;i++) {
             ok(api(user,"directory/create","parent_id",parent,"name","nested"));
             parent=db.queryForObject("SELECT id FROM directory WHERE user_id=? AND parent_id=?",String.class,uid,parent);
         }
+        String unfinished=issue("unfinished");
+        String job="@account-uploads/"+uid;
         denied(api(user,"user/delete","cur_password","wrong"));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM notes_gc WHERE object_key=?",Integer.class,job));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM notes_upload WHERE stage_key=?",Integer.class,unfinished));
         ok(api(user,"user/delete","cur_password","test-only"));
         unauthorized(user);
         ok(api(other,"directory/init"));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM notes_upload WHERE user_id=?",Integer.class,uid));
+        assertEquals(1800,db.queryForObject("""
+                SELECT TIMESTAMPDIFF(SECOND,MIN(due_at),MAX(due_at)) FROM notes_gc WHERE object_key=?
+                """,Integer.class,job));
+        verify(store,never()).abortDeletedUploads(uid);
+        when(store.abortDeletedUploads(uid)).thenThrow(new IllegalStateException()).thenReturn(true);
+        when(store.listStagePage(uid)).thenReturn(List.of(unfinished)).thenReturn(List.of());
         doThrow(new IllegalStateException()).doNothing().when(store).delete(key);
         cleanup.sweep();
+        verify(store).delete(trashed);
         assertEquals(1,db.update("UPDATE notes_gc SET due_at=NOW(6) WHERE object_key=? AND attempts=1",key));
+        assertEquals(1,db.update("UPDATE notes_gc SET due_at=NOW(6) WHERE object_key=? AND attempts=1",job));
         cleanup.sweep();
         verify(store,times(2)).delete(key);
+        verify(store).delete(unfinished);
+        assertEquals(1,db.update("UPDATE notes_gc SET due_at=NOW(6) WHERE object_key=? AND attempts=2",job));
+        cleanup.sweep();
+        verify(store,times(3)).abortDeletedUploads(uid);
+        assertEquals(1,db.update("UPDATE notes_gc SET due_at=NOW(6) WHERE object_key=? AND attempts=0",job));
+        cleanup.sweep();
+        verify(store,times(4)).abortDeletedUploads(uid);
+        verify(store,never()).delete(job);
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM notes_gc WHERE object_key=?",Integer.class,job));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM notes_gc WHERE object_key=?",Integer.class,key));
+    }
+
+    @Test void rollbackRestoresTheTicketAndDiscardsBothScans(@Autowired TransactionTemplate transactions) throws Exception {
+        String stage=issue("pending");
+        String job="@account-uploads/"+uid;
+        transactions.executeWithoutResult(status -> {
+            ok(assertDoesNotThrow(() -> api(user,"user/delete","cur_password","test-only")));
+            assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM notes_gc WHERE object_key=?",Integer.class,job));
+            status.setRollbackOnly();
+        });
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM notes_gc WHERE object_key=?",Integer.class,job));
+        assertEquals(stage,ticket(user,"pending",stage).getString("objectKey"));
+        verifyNoInteractions(store);
+    }
+
+    @Test void deletedAccountWithNoTicketsStillCatchesLateUploads() throws Exception {
+        String stage=issue("late");
+        db.update("DELETE FROM notes_upload WHERE stage_key=?",stage);
+        ok(api(user,"user/delete","cur_password","test-only"));
+        when(store.abortDeletedUploads(uid)).thenReturn(true,false,true);
+        when(store.listStagePage(uid)).thenReturn(List.of()).thenReturn(List.of(stage)).thenReturn(List.of());
+        cleanup.sweep();
+        verify(store,never()).delete(stage);
+        String job="@account-uploads/"+uid;
+        assertEquals(1,db.update("UPDATE notes_gc SET due_at=NOW(6) WHERE object_key=? AND attempts=0",job));
+        cleanup.sweep();
+        verify(store).delete(stage);
+        assertEquals(1,db.update("UPDATE notes_gc SET due_at=NOW(6) WHERE object_key=? AND attempts=1",job));
+        cleanup.sweep();
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM notes_gc WHERE object_key=?",Integer.class,job));
     }
 
     @Test void concurrentReceiptAndDbRollback() throws Exception {

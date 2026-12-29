@@ -24,22 +24,58 @@ Load these variables in the process environment. Restart the service after chang
 
 ## Install or upgrade
 
-| Database state | Action |
-| --- | --- |
-| Empty `notes` database | Load [notes.sql](notes.sql) once. |
-| Original 0.7.0 schema with `object_key` and no trash fields | Back up first, then apply [db/upgrade-0.7.0-trash.sql](db/upgrade-0.7.0-trash.sql) once as a database administrator. |
-| Trash schema already installed | Skip this migration. A partial schema needs investigation before continuing. |
+Load [notes.sql](notes.sql) once into an empty `notes` database. Never reimport it into an existing database.
 
-Check `SHOW CREATE TABLE notes.file` for nullable `parent_id`, columns `revision`, `trashed_at`, `trash_path`, and index `ix_file_trash`. Identify the schema by its structure even if the JAR name has stayed the same.
+Before replacing the JAR, stop the backend instances and back up the current JAR and database. On Ubuntu, [backup-notes.sh](scripts/backup-notes.sh) takes the deployed JAR path as its argument and writes to `~/notes-backups/`. Protect OSS data separately. A SQL dump cannot recover deleted objects.
 
-1. Stage new artifacts separately. Let uploads finish, stop all backend writers and record the file count.
-2. On Ubuntu, run [backup-notes.sh](scripts/backup-notes.sh) with the current JAR, for example `bash scripts/backup-notes.sh ./backend-0.8.0.jar`. Keep its private output in `~/notes-backups/` and copy it off the server. Save the previous web build and signed APK. Protect OSS data separately.
-3. Apply only the required migration. Check the schema and file count. A first trash migration starts with zero trashed files. Stop on any error.
-4. Run `java -jar backend-<version>.jar` with the actual new filename. Check startup and database access. Deploy the matching web and Android builds. Test login, download, search, trash and restore.
-5. If validation fails, pause writes. Test the backup in an isolated database and reconcile OSS changes before rollback. A SQL dump cannot recover deleted OSS content.
+Run `java -jar backend-<version>.jar` with the actual filename. All instances sharing a database must understand the same `notes_gc` tasks. Check login, upload, download, search, trash and restore.
 
 ## Storage and deletion
 
-- Uploads use temporary `stage/` keys. The backend publishes to `objects/` and still reads legacy `user/` keys. Preserve both permanent prefixes. Scope expiry of abandoned objects and multipart uploads to `stage/` with enough time for the seven-day upload window.
+- Reserve `stage/<uid>/`, `objects/<uid>/` and `user/<uid>/` for a single database. Keep user IDs unique across deployments and restores.
 - Trash keeps the object and frees the directory entry. Restore resolves the path, recreates missing folders and renames conflicting files. Trash, restore and permanent deletion require a file ID and revision.
-- Deleting an account removes the account, all its directories, active and trashed files, upload records and revoked sessions in a transaction. Registered objects enter `notes_gc` for asynchronous cleanup. Finish or cancel uploads on every device first.
+- Account deletion removes the account, directories, active and trashed files, upload records and revoked sessions in one transaction. The same transaction queues exact object keys and two `@account-uploads/<uid>` tasks in `notes_gc`. A successful response confirms the database commit. OSS cleanup runs asynchronously.
+- The worker aborts unfinished multipart uploads under all three account prefixes. It deletes only generated, unreferenced temporary objects under `stage/<uid>/` by listing. Permanent objects are deleted by their recorded keys. The first scan is due immediately and the second after 30 minutes to cover outstanding 15-minute STS grants. Each scan repeats until empty. Failures retry after the five-minute lease.
+
+### OSS cleanup permissions and lifecycle
+
+Check the [RAM permissions](https://help.aliyun.com/zh/oss/user-guide/authorization-syntax-and-elements) of the backend identity that uses `ALIYUN_ACCESS_KEY_ID`. Add only missing grants to its existing policy. Keep each client STS session scoped to its single temporary object.
+
+Replace `YOUR_BUCKET` with the bucket name in this cleanup policy. Keep the existing upload, download and STS permissions.
+
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["oss:ListObjects"],
+      "Resource": ["acs:oss:*:*:YOUR_BUCKET"],
+      "Condition": {"StringLike": {"oss:Prefix": ["stage/*"]}}
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["oss:ListMultipartUploads"],
+      "Resource": ["acs:oss:*:*:YOUR_BUCKET"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["oss:AbortMultipartUpload", "oss:DeleteObject"],
+      "Resource": [
+        "acs:oss:*:*:YOUR_BUCKET/stage/*",
+        "acs:oss:*:*:YOUR_BUCKET/objects/*",
+        "acs:oss:*:*:YOUR_BUCKET/user/*"
+      ]
+    }
+  ]
+}
+```
+
+Use [lifecycle rules](https://help.aliyun.com/zh/oss/user-guide/lifecycle-rules-based-on-the-last-modified-time) to cover abandoned uploads and late writes. Check existing rules for overlapping prefixes first.
+
+| Prefix | Current objects | Incomplete multipart uploads |
+| --- | --- | --- |
+| `stage/` | Expire after 10 days, beyond the seven-day ticket window | Abort after 10 days |
+| `objects/`, `user/` | Never expire by age | Optionally abort after 10 days |
+
+If versioning is enabled or suspended, review [noncurrent versions and delete markers](https://help.aliyun.com/zh/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions) separately. Cleanup uses unversioned deletes.

@@ -20,7 +20,6 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 // Test account locking and transaction boundaries with independent JDBC connections.
-// MySQL-specific search, JSON updates and migration are checked separately on MySQL 8.
 class FileLibraryTest {
     private JdbcTemplate db;
     private Disk disk;

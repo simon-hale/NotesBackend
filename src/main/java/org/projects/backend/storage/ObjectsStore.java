@@ -2,6 +2,7 @@ package org.projects.backend.storage;
 
 import com.aliyun.oss.ClientBuilderConfiguration;
 import com.aliyun.oss.OSS;
+import com.aliyun.oss.OSSException;
 import com.aliyun.oss.common.auth.DefaultCredentialProvider;
 import com.aliyun.oss.common.comm.SignVersion;
 import com.aliyun.oss.OSSClientBuilder;
@@ -24,6 +25,7 @@ public class ObjectsStore {
     private final OSS client;
     private final String bucket;
     private static final long PART = 256L << 20;
+    private static final int CLEANUP_BATCH = 32;
 
     @Autowired
     public ObjectsStore(@Value("${aliyun.oss.bucket}") String bucket, @Value("${aliyun.oss.region}") String region,
@@ -56,6 +58,62 @@ public class ObjectsStore {
     public void close() { client.shutdown(); }
 
     public void delete(String key) { client.deleteObject(bucket, key); }
+
+    // Completed permanent objects are retired only by their exact database keys.
+    public boolean abortDeletedUploads(int uid) {
+        if (uid <= 0) throw new IllegalArgumentException("Invalid account id");
+        boolean stageEmpty = abortUploadPage("stage/" + uid + "/");
+        boolean copiesEmpty = abortUploadPage("objects/" + uid + "/");
+        boolean legacyEmpty = abortUploadPage("user/" + uid + "/");
+        return stageEmpty && copiesEmpty && legacyEmpty;
+    }
+
+    // Mutating the listing can invalidate pagination. Revisit the first page until it is empty.
+    private boolean abortUploadPage(String prefix) {
+        var request = new ListMultipartUploadsRequest(bucket);
+        request.setPrefix(prefix);
+        request.setMaxUploads(CLEANUP_BATCH);
+        var page = client.listMultipartUploads(request);
+        for (var upload : page.getMultipartUploads()) {
+            String key = upload.getKey();
+            requirePrefix(key, prefix);
+            String id = upload.getUploadId();
+            if (id == null || id.isBlank()) throw new IllegalStateException("Missing multipart upload id");
+            try {
+                client.abortMultipartUpload(new AbortMultipartUploadRequest(bucket, key, id));
+            } catch (OSSException ex) {
+                // Completion or cancellation can race the listing.
+                if (!"NoSuchUpload".equals(ex.getErrorCode())) throw ex;
+            }
+        }
+        return !page.isTruncated() && page.getMultipartUploads().isEmpty();
+    }
+
+    public List<String> listStagePage(int uid) {
+        if (uid <= 0) throw new IllegalArgumentException("Invalid account id");
+        String prefix = "stage/" + uid + "/";
+        var request = new ListObjectsRequest(bucket).withPrefix(prefix).withMaxKeys(CLEANUP_BATCH);
+        var keys = new ArrayList<String>();
+        while (true) {
+            var page = client.listObjects(request);
+            for (var item : page.getObjectSummaries()) {
+                String key = item.getKey();
+                requirePrefix(key, prefix);
+                if (key.substring(prefix.length()).matches("[0-9a-f]{32}")) keys.add(key);
+            }
+            if (!keys.isEmpty() || !page.isTruncated()) return keys;
+            // Skip pages containing only unrelated keys, such as console directory markers.
+            String next = page.getNextMarker();
+            if (next == null || next.isBlank() || next.equals(request.getMarker()))
+                throw new IllegalStateException("Missing OSS continuation marker");
+            request.setMarker(next);
+        }
+    }
+
+    private static void requirePrefix(String key, String prefix) {
+        if (key == null || !key.startsWith(prefix))
+            throw new IllegalStateException("OSS returned a key outside the requested prefix");
+    }
 
     public String download(Disk.Entry entry) {
         var request = new GeneratePresignedUrlRequest(bucket, entry.key());

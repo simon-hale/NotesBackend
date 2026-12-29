@@ -26,11 +26,7 @@ public class LoginController {
     @Autowired
     private SessionGuard guard;
 
-    /*
-     * Android / Native API。
-     *
-     * 保持原接口、原响应结构不变。
-     */
+    // 原生客户端通过响应体获取 JWT。
     @PostMapping("/api/user/token/")
     public Map<String, String> getToken(@RequestParam Map<String, String> map) {
         return loginService.getToken(map.get("username"), map.get("password"), true);
@@ -43,12 +39,7 @@ public class LoginController {
         return result;
     }
 
-    /*
-     * Web 专用登录。
-     *
-     * JWT 只写入 HttpOnly Cookie，
-     * JSON 中不再将 token 返回给 JavaScript。
-     */
+    // 网页端的 JWT 只写入 HttpOnly Cookie。
     @PostMapping("/api/user/login/")
     public Map<String, String> loginForWeb(
             @RequestParam Map<String, String> map,
@@ -101,12 +92,7 @@ public class LoginController {
         return web;
     }
 
-    /*
-     * 撤销当前 JWT，保留同账号其他设备。
-     *
-     * 不修改 tokenVersion，
-     * 因此其他 Web / Android 设备不受影响。
-     */
+    // 只撤销当前会话，保留同账号的其他会话。
     @PostMapping("/api/user/logout/")
     public Map<String, String> logout(HttpServletResponse response) {
         guard.logout();
@@ -116,10 +102,6 @@ public class LoginController {
         return result;
     }
 
-    /*
-     * 一键退出所有设备：
-     * tokenVersion++，同时清除当前浏览器 Cookie。
-     */
     @PostMapping("/api/user/logout-all/")
     public Map<String, String> logoutAll(HttpServletResponse response) {
         Map<String, String> result = loginService.logoutAll();
