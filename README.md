@@ -32,7 +32,7 @@ Run `java -jar backend-<version>.jar` with the actual filename. All instances sh
 
 ## Storage and deletion
 
-- Deploy the backend before Web and Android. Version 0.9.0 uses the existing schema, OSS policy and environment variables. No migration or search daemon is required.
+- Deploy the backend before Web and Android. Upgrading from 0.9.0 to 0.9.1 requires no database, OSS policy or environment changes.
 - `POST /api/file/trash-batch/` accepts the form field `items` with 1–200 distinct `id:revision` pairs separated by commas. Both clients split larger selections into sequential requests. Each request commits or rolls back as a unit under the existing account lock.
 - Before a whole-Trash operation, request `/api/file/trash-summary/` and show its count. Send the returned `snapshot` to `/api/file/restore-all/` or `/api/file/delete-all/`. The server rechecks all IDs and revisions, including unseen pages. Any membership change requires a fresh confirmation. Permanent deletion queues exact keys for cleanup in the same transaction.
 - Downloads continue to use `/api/file/url/`. Clients can include `revision` to pin the file they selected. Each server instance limits concurrent download metadata checks to eight. The server checks ownership and state again before issuing each short-lived URL.
@@ -45,7 +45,11 @@ Run `java -jar backend-<version>.jar` with the actual filename. All instances sh
 
 `POST /api/file/search/` accepts `scope=disk` for live files and non-root folders. The legacy `active` scope still returns files alone. `trash` returns deleted files only. Pass the opaque `next` value as `cursor` with the same scope and query. Use the pair of `directory` and `id` as each result's identity.
 
-Names use Unicode NFKC normalization and locale-independent lowercasing. Exact matches, prefixes and substrings rank first. Space-separated terms may appear in any order. Ordered subsequences support abbreviations. Word matching uses bounded optimal string alignment distance, allowing one edit from five characters and two from nine. Queries of three to eight Han characters allow one edit inside a longer name. Numbers alone get no spelling correction.
+Names use Unicode NFKC normalization and locale-independent lowercasing. Exact matches, prefixes and substrings rank first. Space-separated terms may appear in any order. Ordered subsequences support abbreviations.
+
+For Chinese names, enter at least two letters of toneless pinyin or initials. For example, `shuju`, `sjjg` and `shujujeigou` all match `数据结构`. Pinyin matches start at a syllable boundary. TinyPinyin uses one reading per character, so some polyphonic words may need a different spelling. Either `v` or `ü` works for `ü`.
+
+Words and full pinyin allow one edit at 5–8 characters and two at 9–100, including adjacent swaps (bounded optimal string alignment distance). Queries of three to eight Han characters allow one edit inside a longer name. Initials and numbers alone get no spelling correction.
 
 Each nonempty search streams names for one account and scope using [Connector/J row streaming](https://dev.mysql.com/doc/connector-j/en/connector-j-reference-implementation-notes.html). A bounded heap keeps 24 results and one lookahead. The server fetches paths and file details for that page only. Each additional page rescans the scoped names. Unfiltered Trash pages directly in SQL and can use the existing date and ID index.
 

@@ -46,6 +46,45 @@ class NameMatcherTest {
         assertEquals(0, matcher.score("report.pfd"));
     }
 
+    @Test void ranksPinyinBelowLiteralMatchesAndAboveSpellingCorrections() {
+        var query = new NameMatcher("ShuJu");
+        int exact = query.score("课程数据结构笔记.pdf");
+        assertTrue(query.score("my_shuju.pdf") >= NameMatcher.LITERAL);
+        assertTrue(exact < NameMatcher.LITERAL && exact > query.score("书籍"));
+        assertTrue(query.score("书籍") > 0);
+        assertTrue(new NameMatcher("ＳＪＪＧ").score("数据结构") > 0);
+        assertTrue(new NameMatcher("复习 shuju 2025").score("2025数据结构复习.pdf") > 0);
+        assertTrue(new NameMatcher("jie gou").score("数据结构") > 0);
+        assertTrue(new NameMatcher("lvxing").score("旅行") > 0);
+        assertTrue(new NameMatcher("lüxing").score("旅行") > 0);
+    }
+
+    @Test void boundsPinyinErrorsAtSyllableStartsInsideLongerNames() {
+        String name = "2025课程数据结构复习.pdf";
+        for (String q : new String[]{"shujx", "shuuju", "shjju", "shujujeigou", "shxjujiegxo"}) {
+            var query = new NameMatcher(q);
+            assertTrue(query.score(name) > 0, q);
+            assertEquals(0, query.score("课程安排.pdf"), q);
+            assertEquals(0, query.score("README.txt"), q);
+            assertTrue(query.score(name) > 0, q);
+        }
+        assertEquals(0, new NameMatcher("shxj").score(name));
+        assertEquals(0, new NameMatcher("shxjx").score(name));
+        assertEquals(0, new NameMatcher("shxjujixgxo").score(name));
+        assertEquals(0, new NameMatcher("hu").score("数据"));
+        assertEquals(0, new NameMatcher("sj").score("数-据"));
+        assertEquals(0, new NameMatcher("s").score("数据"));
+    }
+
+    @Test void protectsFileExtensionsForPinyinAndInitials() {
+        for (String q : new String[]{"baogao.pdf", "baogoa.pdf", "bg.pdf"}) {
+            var query = new NameMatcher(q);
+            assertTrue(query.score("年度报告.PDF") > 0, q);
+            assertEquals(0, query.score("年度报告.doc"), q);
+            assertEquals(0, query.score("年度报告.pfd"), q);
+        }
+    }
+
     @Test void boundsSpellingErrorsAndReusesRowsWithoutLeakingState() {
         var query = new NameMatcher("notes");
         for (var name : new String[]{"ntoes.pdf", "nots", "n0tes", "my_notxes.docx"}) {

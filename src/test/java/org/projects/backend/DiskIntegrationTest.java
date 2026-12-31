@@ -196,6 +196,12 @@ class DiskIntegrationTest {
         assertEquals("/", rows.getJSONObject(0).getString("path"));
         assertFalse(rows.getJSONObject(1).getBooleanValue("directory"));
         assertEquals("/报告", rows.getJSONObject(1).getString("path"));
+        var pinyin = api(user,"file/search","scope","disk","q","baogoa").getJSONArray("items");
+        assertEquals(2, pinyin.size());
+        assertTrue(pinyin.getJSONObject(0).getBooleanValue("fuzzy"));
+        assertTrue(pinyin.getJSONObject(0).getBooleanValue("directory"));
+        assertFalse(pinyin.getJSONObject(1).getBooleanValue("directory"));
+        assertTrue(api(other,"file/search","scope","disk","q","baogao").getJSONArray("items").isEmpty());
         var listing = api(user, "directory/id", "parent_id", Integer.toString(id));
         ok(listing);
         var listedFile = listing.getJSONArray("files").getJSONObject(0);
@@ -213,11 +219,26 @@ class DiskIntegrationTest {
         denied(api(other,"file/trash-batch","items",id+":0"));
         ok(api(user,"file/trash-batch","items",id+":0"));
         assertEquals(1,api(user,"file/search","scope","trash","q","报告").getJSONArray("items").size());
+        assertEquals(1,api(user,"file/search","scope","trash","q","bg").getJSONArray("items").size());
         var snapshot = api(user, "file/trash-summary").getString("snapshot");
         denied(api(other,"file/delete-all","snapshot",snapshot));
         ok(api(user,"file/restore-all","snapshot",snapshot));
         denied(api(user,"file/delete-all","snapshot",snapshot));
         ok(api(user,"file/url","id",""+id,"revision","2"));
+    }
+
+    @Test void pinyinFollowsLiteralResultsAcrossPages() throws Exception {
+        for (int i = 0; i < 25; i++) {
+            db.update("INSERT INTO directory(user_id,parent_id,name) VALUES(?,?,?)", uid, root, "baogao" + i);
+        }
+        db.update("INSERT INTO directory(user_id,parent_id,name) VALUES(?,?,'报告')", uid, root);
+        var first = api(user,"file/search","scope","disk","q","baogao");
+        assertEquals(24, first.getJSONArray("items").size());
+        var next = api(user,"file/search","scope","disk","q","baogao","cursor",first.getString("next"));
+        assertEquals(2, next.getJSONArray("items").size());
+        assertFalse(next.getJSONArray("items").getJSONObject(0).getBooleanValue("fuzzy"));
+        assertEquals("报告", next.getJSONArray("items").getJSONObject(1).getString("name"));
+        assertEquals("", next.getString("next"));
     }
 
     @Test void groupedTrashIsConditionalAndPermanentDeletionQueuesExactKeys() throws Exception {

@@ -149,8 +149,9 @@ public class FileSearch {
             return statement;
         }, (RowCallbackHandler) r -> {
             String name = r.getString(2);
-            int score = matcher.score(name);
-            if (score == 0 || best.size() > PAGE && score < best.element().key.score) return;
+            int minimum = best.size() > PAGE ? best.element().key.score : 0;
+            int score = matcher.score(name, minimum);
+            if (score == 0 || score < minimum) return;
             var key = new Key(score, trash ? r.getObject(4, LocalDateTime.class) : null, r.getInt(1), directory);
             if (after != null && Key.ORDER.compare(key, after) >= 0) return;
             if (best.size() > PAGE) {
